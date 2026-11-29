@@ -28,10 +28,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .subtle { background: white; color: var(--navy); }
 .muted, small { color: var(--muted); }
 .muted { font-size: .9rem; }
+.filter-bar { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
 .list { display: grid; gap: 10px; margin-top: 14px; }
 .aircraft-card { border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: 9px; padding: 14px; display: flex; justify-content: space-between; gap: 16px; align-items: center; }
 .aircraft-card h3 { margin: 0 0 5px; }
-.card-meta { color: var(--muted); font-size: .88rem; }
+.card-meta { color: var(--muted); font-size: .88rem; margin-top: 4px; overflow-wrap: anywhere; word-break: break-word; }
 .card-meta.cancel-meta { margin-top: 4px; overflow-wrap: anywhere; word-break: break-word; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .badge { display: inline-block; border-radius: 20px; padding: 3px 9px; font-size: .78rem; background: #e8edf4; color: var(--navy); margin-left: 6px; }

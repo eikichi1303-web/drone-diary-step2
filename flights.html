@@ -32,8 +32,66 @@
       </div>
 
       <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+
+      <div id="filterBar" class="filter-bar" hidden>
+        <h2>検索・絞り込み</h2>
+        <div class="form-grid">
+          <label>キーワード
+            <input id="filterKeyword" type="text">
+          </label>
+
+          <label>状態
+            <select id="filterStatus">
+              <option value="ALL">すべて</option>
+              <option value="下書き">一時保存</option>
+              <option value="飛行中">飛行中</option>
+              <option value="完了">完了</option>
+              <option value="取消し済み">取消し済み</option>
+            </select>
+          </label>
+
+          <label>使用する機体
+            <select id="filterAircraft">
+              <option value="">すべて</option>
+            </select>
+          </label>
+
+          <label>操縦者
+            <select id="filterPilot">
+              <option value="">すべて</option>
+            </select>
+          </label>
+
+          <fieldset class="hours-field">
+            <legend>期間（離陸日）</legend>
+            <div class="hours-inputs">
+              <label>開始日
+                <input id="filterStartDate" type="date">
+              </label>
+              <label>終了日
+                <input id="filterEndDate" type="date">
+              </label>
+            </div>
+          </fieldset>
+
+          <label>並び順
+            <select id="sortOrder">
+              <option value="takeoff_desc">離陸日時の新しい順</option>
+              <option value="takeoff_asc">離陸日時の古い順</option>
+              <option value="updated_desc">更新日時の新しい順</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="clearFilterButton" class="subtle">条件をクリア</button>
+        </div>
+      </div>
+
+      <p id="flightCount" class="muted" hidden></p>
       <div id="flightList" class="list"></div>
       <p id="emptyMessage" class="empty" hidden>飛行記録はありません。</p>
+      <p id="emptyFilteredMessage" class="empty" hidden>条件に一致する飛行記録はありません。</p>
     </section>
 
     <section id="editorPanel" class="panel" hidden>
@@ -148,6 +206,11 @@
         <label class="full-width">特記事項
           <textarea id="specialNotes" rows="3" maxlength="3000"></textarea>
         </label>
+
+        <div id="detailCancelInfo" class="conditional-box" hidden>
+          <div id="detailCancelledAt" class="card-meta cancel-meta"></div>
+          <div id="detailCancelReason" class="card-meta cancel-meta"></div>
+        </div>
 
         <div id="editReasonField" class="full-width" hidden>
           <label>修正理由（必須）

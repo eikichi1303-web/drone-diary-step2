@@ -7,7 +7,8 @@ import {
   normalizeFlightMinutes,
   isValidFlightMinutes,
   getMaximumAllowedFlightMinutes,
-  isCountableCompletedFlight
+  isCountableCompletedFlight,
+  getFlightMinutesForRecord
 } from "./flightTime.js";
 
 const $ = id => document.getElementById(id);
@@ -16,9 +17,19 @@ let db;
 let currentEditStatus = "下書き";
 let isCompletedCorrection = false;
 let isFlightCancellation = false;
+let isFlightDetailView = false;
 let flightActionInProgress = false;
 let editStartedUpdatedAt = "";
 let cancelStartedUpdatedAt = "";
+let renderSequence = 0;
+
+let filterKeyword = "";
+let filterStatus = "ALL";
+let filterAircraftId = "";
+let filterPilotId = "";
+let filterStartDate = "";
+let filterEndDate = "";
+let sortOrder = "takeoff_desc";
 
 const STATUS_LABELS = {
   "下書き": "一時保存",
@@ -32,6 +43,12 @@ function displayStatus(status) {
 
 function isCancelledFlight(record) {
   return record?.status === "完了" && !isCountableCompletedFlight(record);
+}
+
+function formatMinutes(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return `${hours}時間${mins}分`;
 }
 
 function setFlightFormFieldsDisabled(disabled) {
@@ -99,9 +116,27 @@ function syncReasonFields() {
   if (cancelWrapper) cancelWrapper.hidden = !isFlightCancellation;
 }
 
+function syncDetailCancelInfo(record = null) {
+  const box = $("detailCancelInfo");
+  const atEl = $("detailCancelledAt");
+  const reasonEl = $("detailCancelReason");
+  if (!box || !atEl || !reasonEl) return;
+  if (isFlightDetailView && record && isCancelledFlight(record)) {
+    atEl.textContent = `取消し日時：${formatJapanDateTime(record.cancelledAt)}`;
+    reasonEl.textContent = `取消理由：${record.cancelReason ?? ""}`;
+    box.hidden = false;
+  } else {
+    atEl.textContent = "";
+    reasonEl.textContent = "";
+    box.hidden = true;
+  }
+}
+
 function showEditor(editing = false) {
   $("editorPanel").hidden = false;
-  if (isFlightCancellation) {
+  if (isFlightDetailView) {
+    $("editorTitle").textContent = "飛行記録の詳細";
+  } else if (isFlightCancellation) {
     $("editorTitle").textContent = "完了済み飛行記録の取消し";
   } else if (isCompletedCorrection) {
     $("editorTitle").textContent = "完了済み飛行記録の修正";
@@ -124,8 +159,10 @@ function closeEditor() {
   currentEditStatus = "下書き";
   isCompletedCorrection = false;
   isFlightCancellation = false;
+  isFlightDetailView = false;
   editStartedUpdatedAt = "";
   cancelStartedUpdatedAt = "";
+  syncDetailCancelInfo(null);
   setFlightFormFieldsDisabled(false);
   $("safetyDetailsFields").hidden = true;
   $("prohibitedAirspace").disabled = false;
@@ -147,19 +184,47 @@ function updateSafetyFields() {
 
 function updateProhibitedAirspaceField() {
   const checked = $("prohibitedAirspaceNone").checked;
-  $("prohibitedAirspace").disabled = isFlightCancellation || checked;
+  $("prohibitedAirspace").disabled = isFlightDetailView || isFlightCancellation || checked;
   if (checked) $("prohibitedAirspace").value = "";
 }
 
 function updateFlightMethodField() {
   const checked = $("flightMethodNone").checked;
-  $("flightMethod").disabled = isFlightCancellation || checked;
+  $("flightMethod").disabled = isFlightDetailView || isFlightCancellation || checked;
   if (checked) $("flightMethod").value = "";
 }
 
 function updateActionButtons() {
   const saveCompletedBtn = $("saveCompletedFlightButton");
   const executeCancelBtn = $("executeCancelButton");
+  const cancelEditBtn = $("cancelEditButton");
+
+  if (isFlightDetailView) {
+    $("takeoffButton").hidden = true;
+    $("landingButton").hidden = true;
+    $("completeFlightButton").hidden = true;
+    $("saveFlightButton").hidden = true;
+    $("takeoffButton").disabled = true;
+    $("landingButton").disabled = true;
+    $("completeFlightButton").disabled = true;
+    $("saveFlightButton").disabled = true;
+    if (saveCompletedBtn) {
+      saveCompletedBtn.hidden = true;
+      saveCompletedBtn.disabled = true;
+    }
+    if (executeCancelBtn) {
+      executeCancelBtn.hidden = true;
+      executeCancelBtn.disabled = true;
+    }
+    if (cancelEditBtn) {
+      cancelEditBtn.hidden = true;
+    }
+    return;
+  }
+
+  if (cancelEditBtn) {
+    cancelEditBtn.hidden = false;
+  }
 
   if (isFlightCancellation) {
     $("takeoffButton").hidden = true;
@@ -305,6 +370,176 @@ async function loadAircraftAndPilots(selectedAircraftId = "", selectedPilotId = 
   updateActionButtons();
 }
 
+function updateFilterMasterOptions(aircraftRecords, pilotRecords) {
+  const aircraftSelect = $("filterAircraft");
+  const pilotSelect = $("filterPilot");
+  if (!aircraftSelect || !pilotSelect) return;
+
+  aircraftSelect.replaceChildren();
+  aircraftSelect.add(new Option("すべて", ""));
+  for (const record of aircraftRecords) {
+    aircraftSelect.add(new Option(record.name ?? "", record.id));
+  }
+  if (filterAircraftId && !aircraftRecords.some(record => record.id === filterAircraftId)) {
+    filterAircraftId = "";
+  }
+  aircraftSelect.value = filterAircraftId;
+
+  pilotSelect.replaceChildren();
+  pilotSelect.add(new Option("すべて", ""));
+  for (const record of pilotRecords) {
+    pilotSelect.add(new Option(record.name ?? "", record.id));
+  }
+  if (filterPilotId && !pilotRecords.some(record => record.id === filterPilotId)) {
+    filterPilotId = "";
+  }
+  pilotSelect.value = filterPilotId;
+}
+
+function resetFilterState() {
+  filterKeyword = "";
+  filterStatus = "ALL";
+  filterAircraftId = "";
+  filterPilotId = "";
+  filterStartDate = "";
+  filterEndDate = "";
+  sortOrder = "takeoff_desc";
+  if ($("filterKeyword")) $("filterKeyword").value = "";
+  if ($("filterStatus")) $("filterStatus").value = "ALL";
+  if ($("filterAircraft")) $("filterAircraft").value = "";
+  if ($("filterPilot")) $("filterPilot").value = "";
+  if ($("filterStartDate")) $("filterStartDate").value = "";
+  if ($("filterEndDate")) $("filterEndDate").value = "";
+  if ($("sortOrder")) $("sortOrder").value = "takeoff_desc";
+}
+
+function resolveDisplayNames(record, aircraftNameById, pilotNameById) {
+  const masterAircraft = record.aircraftId ? aircraftNameById.get(record.aircraftId) : "";
+  const snapAircraft = record.aircraftSnapshot?.name ?? "";
+  const aircraftName = masterAircraft || snapAircraft || "";
+
+  const masterPilot = record.pilotId ? pilotNameById.get(record.pilotId) : "";
+  const snapPilot = record.pilotSnapshot?.name ?? "";
+  const pilotName = masterPilot || snapPilot || "";
+
+  return { aircraftName, pilotName };
+}
+
+function matchesKeyword(record, aircraftNameById, pilotNameById) {
+  const kw = filterKeyword.trim().toLowerCase();
+  if (!kw) return true;
+
+  const masterAircraft = record.aircraftId ? (aircraftNameById.get(record.aircraftId) ?? "") : "";
+  const snapAircraft = record.aircraftSnapshot?.name ?? "";
+  const masterPilot = record.pilotId ? (pilotNameById.get(record.pilotId) ?? "") : "";
+  const snapPilot = record.pilotSnapshot?.name ?? "";
+
+  const targets = [
+    record.purpose ?? "",
+    record.route ?? "",
+    record.takeoffLocation ?? "",
+    record.landingLocation ?? "",
+    record.specialNotes ?? "",
+    masterAircraft,
+    snapAircraft,
+    masterPilot,
+    snapPilot
+  ];
+
+  return targets.some(val => String(val).toLowerCase().includes(kw));
+}
+
+function matchesStatus(record) {
+  if (filterStatus === "ALL") return true;
+  if (filterStatus === "下書き") return record.status === "下書き";
+  if (filterStatus === "飛行中") return record.status === "飛行中";
+  if (filterStatus === "完了") return record.status === "完了" && isCountableCompletedFlight(record);
+  if (filterStatus === "取消し済み") return record.status === "完了" && isCancelledFlight(record);
+  return true;
+}
+
+function matchesDateRange(record) {
+  if (!filterStartDate && !filterEndDate) return true;
+  const takeoffMs = record.takeoffAt ? Date.parse(record.takeoffAt) : Number.NaN;
+  if (!Number.isFinite(takeoffMs)) return false;
+
+  if (filterStartDate) {
+    const startMs = Date.parse(`${filterStartDate}T00:00:00+09:00`);
+    if (!Number.isFinite(startMs) || takeoffMs < startMs) return false;
+  }
+  if (filterEndDate) {
+    const endStartMs = Date.parse(`${filterEndDate}T00:00:00+09:00`);
+    if (!Number.isFinite(endStartMs)) return false;
+    const endExclusiveMs = endStartMs + 24 * 60 * 60 * 1000;
+    if (takeoffMs >= endExclusiveMs) return false;
+  }
+  if (filterStartDate && filterEndDate) {
+    const startMs = Date.parse(`${filterStartDate}T00:00:00+09:00`);
+    const endStartMs = Date.parse(`${filterEndDate}T00:00:00+09:00`);
+    if (startMs > endStartMs) return false;
+  }
+  return true;
+}
+
+function filterRecords(records, aircraftNameById, pilotNameById) {
+  return records.filter(record => {
+    if (!matchesStatus(record)) return false;
+    if (filterAircraftId && record.aircraftId !== filterAircraftId) return false;
+    if (filterPilotId && record.pilotId !== filterPilotId) return false;
+    if (!matchesDateRange(record)) return false;
+    if (!matchesKeyword(record, aircraftNameById, pilotNameById)) return false;
+    return true;
+  });
+}
+
+function compareDateValues(aVal, bVal, ascending, missingFirst = false) {
+  const aMs = aVal ? Date.parse(aVal) : Number.NaN;
+  const bMs = bVal ? Date.parse(bVal) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return missingFirst ? -1 : 1;
+  if (!bValid) return missingFirst ? 1 : -1;
+  if (aMs === bMs) return 0;
+  return ascending ? (aMs - bMs) : (bMs - aMs);
+}
+
+function compareStrings(aVal, bVal, ascending) {
+  const aStr = String(aVal ?? "");
+  const bStr = String(bVal ?? "");
+  if (aStr === bStr) return 0;
+  const cmp = aStr.localeCompare(bStr);
+  return ascending ? cmp : -cmp;
+}
+
+function sortRecords(records) {
+  const copy = [...records];
+  copy.sort((a, b) => {
+    if (sortOrder === "takeoff_asc") {
+      const c1 = compareDateValues(a.takeoffAt, b.takeoffAt, true, true);
+      if (c1 !== 0) return c1;
+      const c2 = compareDateValues(a.createdAt, b.createdAt, true, false);
+      if (c2 !== 0) return c2;
+      return compareStrings(a.id, b.id, true);
+    }
+    if (sortOrder === "updated_desc") {
+      const c1 = compareDateValues(a.updatedAt, b.updatedAt, false, false);
+      if (c1 !== 0) return c1;
+      const c2 = compareDateValues(a.createdAt, b.createdAt, false, false);
+      if (c2 !== 0) return c2;
+      return compareStrings(a.id, b.id, false);
+    }
+    // 既定：離陸日時の新しい順
+    const c1 = compareDateValues(a.takeoffAt, b.takeoffAt, false, true);
+    if (c1 !== 0) return c1;
+    const c2 = compareDateValues(a.createdAt, b.createdAt, false, false);
+    if (c2 !== 0) return c2;
+    return compareStrings(a.id, b.id, false);
+  });
+  return copy;
+}
+
 function collectFormFields() {
   let prohibitedAirspace = $("prohibitedAirspace").value.trim();
   if ($("prohibitedAirspaceNone").checked) prohibitedAirspace = "該当なし";
@@ -376,6 +611,7 @@ function createTransactionWaiter(tx, getFailureReason = () => "") {
 async function saveFlight(event) {
   event.preventDefault();
   if (flightActionInProgress) return;
+  if (isFlightDetailView) return;
   if (isFlightCancellation) {
     await executeFlightCancellation();
     return;
@@ -1103,14 +1339,60 @@ async function returnToDraft(record) {
 }
 
 async function renderFlights() {
-  const tx = db.transaction(["flightRecords"], "readonly");
-  const records = await requestResult(tx.objectStore("flightRecords").getAll());
+  const mySequence = ++renderSequence;
+  const tx = db.transaction(["flightRecords", "aircraft", "pilots"], "readonly");
+  const recordsRequest = requestResult(tx.objectStore("flightRecords").getAll());
+  const aircraftRequest = requestResult(tx.objectStore("aircraft").getAll());
+  const pilotRequest = requestResult(tx.objectStore("pilots").getAll());
+  const [records, aircraftRecords, pilotRecords] = await Promise.all([
+    recordsRequest,
+    aircraftRequest,
+    pilotRequest
+  ]);
   await transactionDone(tx);
-  records.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+
+  if (mySequence !== renderSequence) return;
+
+  const filterBar = $("filterBar");
+  const countEl = $("flightCount");
   const list = $("flightList");
+  const emptyAllEl = $("emptyMessage");
+  const emptyFilteredEl = $("emptyFilteredMessage");
+
+  if (records.length === 0) {
+    resetFilterState();
+    if (filterBar) filterBar.hidden = true;
+    if (countEl) {
+      countEl.textContent = "";
+      countEl.hidden = true;
+    }
+    list.replaceChildren();
+    emptyAllEl.hidden = false;
+    if (emptyFilteredEl) emptyFilteredEl.hidden = true;
+    return;
+  }
+
+  if (filterBar) filterBar.hidden = false;
+  emptyAllEl.hidden = true;
+
+  updateFilterMasterOptions(aircraftRecords, pilotRecords);
+
+  const aircraftNameById = new Map(aircraftRecords.map(item => [item.id, item.name ?? ""]));
+  const pilotNameById = new Map(pilotRecords.map(item => [item.id, item.name ?? ""]));
+
+  const filtered = filterRecords(records, aircraftNameById, pilotNameById);
+  const sorted = sortRecords(filtered);
+
   list.replaceChildren();
-  $("emptyMessage").hidden = records.length !== 0;
-  for (const record of records) {
+  if (countEl) {
+    countEl.textContent = `${sorted.length}件`;
+    countEl.hidden = false;
+  }
+  if (emptyFilteredEl) {
+    emptyFilteredEl.hidden = sorted.length !== 0;
+  }
+
+  for (const record of sorted) {
     const card = document.createElement("article");
     card.className = "aircraft-card";
     const info = document.createElement("div");
@@ -1127,18 +1409,65 @@ async function renderFlights() {
       cancelBadge.textContent = "取消し済み";
       title.append(" ", cancelBadge);
     }
-    const meta = document.createElement("div");
-    meta.className = "card-meta";
-    meta.textContent = `離陸日時：${formatJapanDateTime(record.takeoffAt)}｜更新日時：${formatJapanDateTime(record.updatedAt)}`;
-    info.append(title, meta);
-    if (cancelled) {
-      const cancelMeta = document.createElement("div");
-      cancelMeta.className = "card-meta cancel-meta";
-      cancelMeta.textContent = `取消し日時：${formatJapanDateTime(record.cancelledAt)}｜取消理由：${record.cancelReason ?? ""}`;
-      info.append(cancelMeta);
+
+    const takeoffMeta = document.createElement("div");
+    takeoffMeta.className = "card-meta";
+    takeoffMeta.textContent = `離陸日時：${formatJapanDateTime(record.takeoffAt)}`;
+
+    const updatedMeta = document.createElement("div");
+    updatedMeta.className = "card-meta";
+    updatedMeta.textContent = `更新日時：${formatJapanDateTime(record.updatedAt)}`;
+
+    info.append(title, takeoffMeta, updatedMeta);
+
+    const { aircraftName, pilotName } = resolveDisplayNames(record, aircraftNameById, pilotNameById);
+    if (aircraftName) {
+      const aircraftMeta = document.createElement("div");
+      aircraftMeta.className = "card-meta";
+      aircraftMeta.textContent = `機体：${aircraftName}`;
+      info.append(aircraftMeta);
     }
+    if (pilotName) {
+      const pilotMeta = document.createElement("div");
+      pilotMeta.className = "card-meta";
+      pilotMeta.textContent = `操縦者：${pilotName}`;
+      info.append(pilotMeta);
+    }
+    if (record.purpose) {
+      const purposeMeta = document.createElement("div");
+      purposeMeta.className = "card-meta";
+      purposeMeta.textContent = `目的：${record.purpose}`;
+      info.append(purposeMeta);
+    }
+    const flightMinutes = getFlightMinutesForRecord(record);
+    if (flightMinutes !== null && flightMinutes !== undefined) {
+      const minutesMeta = document.createElement("div");
+      minutesMeta.className = "card-meta";
+      minutesMeta.textContent = `飛行時間：${formatMinutes(flightMinutes)}`;
+      info.append(minutesMeta);
+    }
+
+    if (cancelled) {
+      const cancelAtMeta = document.createElement("div");
+      cancelAtMeta.className = "card-meta cancel-meta";
+      cancelAtMeta.textContent = `取消し日時：${formatJapanDateTime(record.cancelledAt)}`;
+
+      const cancelReasonMeta = document.createElement("div");
+      cancelReasonMeta.className = "card-meta cancel-meta";
+      cancelReasonMeta.textContent = `取消理由：${record.cancelReason ?? ""}`;
+
+      info.append(cancelAtMeta, cancelReasonMeta);
+    }
+
     const actions = document.createElement("div");
     actions.className = "card-actions";
+
+    const detailButton = document.createElement("button");
+    detailButton.className = "subtle";
+    detailButton.textContent = "詳細";
+    detailButton.addEventListener("click", () => beginView(record));
+    actions.append(detailButton);
+
     if (record.status === "下書き" || record.status === "飛行中") {
       const editButton = document.createElement("button");
       editButton.className = "subtle";
@@ -1174,6 +1503,59 @@ async function renderFlights() {
   }
 }
 
+async function beginView(record) {
+  try {
+    const tx = db.transaction(["flightRecords"], "readonly");
+    const targetRecord = await requestResult(tx.objectStore("flightRecords").get(record.id));
+    await transactionDone(tx);
+    if (!targetRecord) {
+      await renderFlights();
+      showMessage("他の画面で更新されました。再読み込みしてください。", true);
+      return;
+    }
+
+    currentEditStatus = targetRecord.status;
+    isCompletedCorrection = false;
+    isFlightCancellation = false;
+    isFlightDetailView = true;
+    editStartedUpdatedAt = "";
+    cancelStartedUpdatedAt = "";
+    $("flightId").value = targetRecord.id;
+    await loadAircraftAndPilots(targetRecord.aircraftId || "", targetRecord.pilotId || "");
+    $("purpose").value = targetRecord.purpose ?? "";
+    $("route").value = targetRecord.route ?? "";
+    $("waypoints").value = targetRecord.waypoints ?? "";
+    if (targetRecord.prohibitedAirspace === "該当なし") {
+      $("prohibitedAirspaceNone").checked = true; $("prohibitedAirspace").value = "";
+    } else {
+      $("prohibitedAirspaceNone").checked = false; $("prohibitedAirspace").value = targetRecord.prohibitedAirspace ?? "";
+    }
+    if (targetRecord.flightMethod === "該当なし") {
+      $("flightMethodNone").checked = true; $("flightMethod").value = "";
+    } else {
+      $("flightMethodNone").checked = false; $("flightMethod").value = targetRecord.flightMethod ?? "";
+    }
+    updateProhibitedAirspaceField(); updateFlightMethodField();
+    $("takeoffLocation").value = targetRecord.takeoffLocation ?? "";
+    $("takeoffAt").value = utcToJapanDateTime(targetRecord.takeoffAt);
+    $("landingLocation").value = targetRecord.landingLocation ?? "";
+    $("landingAt").value = utcToJapanDateTime(targetRecord.landingAt);
+    const resolvedMinutes = getFlightMinutesForRecord(targetRecord);
+    $("flightMinutesInput").value = resolvedMinutes === null || resolvedMinutes === undefined ? "" : String(resolvedMinutes);
+    $("safetyIssue").value = targetRecord.safetyIssue ?? "";
+    $("safetyDetails").value = targetRecord.safetyDetails ?? "";
+    $("aircraftCondition").value = targetRecord.aircraftCondition ?? "";
+    updateSafetyFields();
+    $("specialNotes").value = targetRecord.specialNotes ?? "";
+    syncDetailCancelInfo(targetRecord);
+    setFlightFormFieldsDisabled(true);
+    showEditor(true);
+  } catch (error) {
+    closeEditor();
+    $("dbStatus").textContent = error.message || "飛行記録を開けませんでした。";
+  }
+}
+
 async function beginEdit(record) {
   try {
     let targetRecord = record;
@@ -1201,6 +1583,8 @@ async function beginEdit(record) {
     currentEditStatus = targetRecord.status;
     isCompletedCorrection = targetRecord.status === "完了";
     isFlightCancellation = false;
+    isFlightDetailView = false;
+    syncDetailCancelInfo(null);
     editStartedUpdatedAt = targetRecord.updatedAt || "";
     cancelStartedUpdatedAt = "";
     setFlightFormFieldsDisabled(false);
@@ -1260,6 +1644,8 @@ async function beginCancel(record) {
     currentEditStatus = targetRecord.status;
     isCompletedCorrection = false;
     isFlightCancellation = true;
+    isFlightDetailView = false;
+    syncDetailCancelInfo(null);
     editStartedUpdatedAt = "";
     cancelStartedUpdatedAt = targetRecord.updatedAt || "";
     $("flightId").value = targetRecord.id;
@@ -1439,6 +1825,8 @@ $("newFlightButton").addEventListener("click", async () => {
   currentEditStatus = "下書き";
   isCompletedCorrection = false;
   isFlightCancellation = false;
+  isFlightDetailView = false;
+  syncDetailCancelInfo(null);
   editStartedUpdatedAt = "";
   cancelStartedUpdatedAt = "";
   setFlightFormFieldsDisabled(false);
@@ -1460,6 +1848,88 @@ $("takeoffButton").addEventListener("click", recordTakeoff);
 $("landingButton").addEventListener("click", recordLanding);
 $("completeFlightButton").addEventListener("click", completeFlight);
 $("executeCancelButton").addEventListener("click", executeFlightCancellation);
+
+if ($("filterKeyword")) {
+  $("filterKeyword").addEventListener("input", async event => {
+    filterKeyword = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("filterStatus")) {
+  $("filterStatus").addEventListener("change", async event => {
+    filterStatus = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("filterAircraft")) {
+  $("filterAircraft").addEventListener("change", async event => {
+    filterAircraftId = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("filterPilot")) {
+  $("filterPilot").addEventListener("change", async event => {
+    filterPilotId = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("filterStartDate")) {
+  $("filterStartDate").addEventListener("change", async event => {
+    filterStartDate = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("filterEndDate")) {
+  $("filterEndDate").addEventListener("change", async event => {
+    filterEndDate = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("sortOrder")) {
+  $("sortOrder").addEventListener("change", async event => {
+    sortOrder = event.target.value;
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+if ($("clearFilterButton")) {
+  $("clearFilterButton").addEventListener("click", async () => {
+    resetFilterState();
+    try {
+      await renderFlights();
+    } catch (error) {
+      $("dbStatus").textContent = error.message;
+    }
+  });
+}
+
 initialize();
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
