@@ -53,7 +53,7 @@ small { display: block; font-weight: 400; margin-top: 5px; line-height: 1.5; }
 .filter-bar .hours-inputs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .filter-bar .hours-inputs label { min-width: 0; }
 .filter-bar .hours-inputs input { min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; }
-.filter-bar .hours-inputs input[type="date"] { padding: 10px 4px; font-size: .8rem; }
+.filter-bar .hours-inputs input[type="date"] { padding: 10px 2px; font-size: .75rem; }
 .full-width { margin: 14px 0; }
 .actions { display: flex; gap: 9px; margin-top: 18px; }
 .form-message { color: #9b3b2f; min-height: 1.3em; }
