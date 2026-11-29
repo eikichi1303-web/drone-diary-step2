@@ -1,0 +1,672 @@
+import { openStep2Database, requestResult, transactionDone } from "./db.js";
+
+const FORMAT_NAME = "DER_FLIGHT_LOG_STEP2";
+const FORMAT_VERSION = 2;
+
+const STORES = [
+  { key: "aircraft", label: "機体" },
+  { key: "pilots", label: "操縦者" },
+  { key: "flightRecords", label: "飛行記録" },
+  { key: "defects", label: "不具合" },
+  { key: "editHistories", label: "編集履歴" }
+];
+
+const STORE_KEYS = STORES.map(s => s.key);
+
+const MSG_EXPORT_SUCCESS = "バックアップファイルを作成しました。";
+const MSG_EXPORT_ERROR = "バックアップファイルを作成できませんでした。";
+const MSG_INVALID_FILE = "ファイルが壊れているか、STEP2のバックアップファイルではない可能性があります。";
+const MSG_NO_FILE = "ファイルが選ばれていません。";
+const MSG_READ_ERROR = "ファイルを読み取れませんでした。";
+const MSG_SAVE_ERROR = "もう一度、同じファイルを読み込んでください。";
+const MSG_SKIP = count => `すでにある ${count}件は、そのまま残し、追加しません。`;
+const MSG_REVIVE = "削除した機体・操縦者・一時保存の飛行記録も、バックアップの中にあれば復活します。";
+const MSG_NO_NEW = "追加されるデータはありません。";
+const MSG_IMPORT_DONE = "読み込みが終わりました。";
+const MSG_REOPEN_PAGES = "他の画面は、開き直すと反映されます。";
+const MSG_CLOSE = "閉じる";
+const MSG_CONFIRM = "この内容で読み込む";
+
+const elements = {
+  dbStatus: document.getElementById("dbStatus"),
+  exportButton: document.getElementById("exportButton"),
+  exportMessage: document.getElementById("exportMessage"),
+  selectFileButton: document.getElementById("selectFileButton"),
+  backupFileInput: document.getElementById("backupFileInput"),
+  previewArea: document.getElementById("previewArea"),
+  resultArea: document.getElementById("resultArea"),
+  importMessage: document.getElementById("importMessage")
+};
+
+let readSeq = 0;
+let pendingImport = null;
+let isSaving = false;
+
+function setMessage(el, text, type = "") {
+  el.textContent = text;
+  el.classList.remove("is-error", "is-success");
+  if (text && type === "error") {
+    el.classList.add("is-error");
+  } else if (text && type === "success") {
+    el.classList.add("is-success");
+  }
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function buildFileName(now = new Date()) {
+  const yyyy = String(now.getFullYear());
+  const mm = pad2(now.getMonth() + 1);
+  const dd = pad2(now.getDate());
+  const hh = pad2(now.getHours());
+  const min = pad2(now.getMinutes());
+  return `der-step2-backup-${yyyy}${mm}${dd}-${hh}${min}.json`;
+}
+
+function isPlainObject(val) {
+  return val !== null && typeof val === "object" && !Array.isArray(val);
+}
+
+function isFiniteNumber(val) {
+  return typeof val === "number" && Number.isFinite(val);
+}
+
+function isString(val) {
+  return typeof val === "string";
+}
+
+function isBoolean(val) {
+  return typeof val === "boolean";
+}
+
+function isDateOnlyString(val) {
+  return typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val);
+}
+
+function checkFieldType(val, spec) {
+  if (val === undefined) return true;
+  if (spec.nullable && val === null) return true;
+
+  switch (spec.type) {
+    case "string":
+      return isString(val);
+    case "nonEmptyString":
+      return isString(val) && val.trim().length > 0;
+    case "dateString":
+      return isDateOnlyString(val);
+    case "number":
+      return isFiniteNumber(val);
+    case "boolean":
+      return isBoolean(val);
+    case "object":
+      return isPlainObject(val);
+    default:
+      return false;
+  }
+}
+
+const FIELD_SPECS = {
+  aircraft: {
+    id: { type: "nonEmptyString" },
+    name: { type: "string" },
+    registrationMark: { type: "string" },
+    manufacturer: { type: "string" },
+    serialNumber: { type: "string" },
+    aircraftType: { type: "string" },
+    model: { type: "string" },
+    typeCertificationNumber: { type: "string" },
+    hasAircraftCertification: { type: "boolean" },
+    aircraftCertificationClass: { type: "string" },
+    aircraftCertificationNumber: { type: "string" },
+    remoteIdType: { type: "string" },
+    initialTotalFlightMinutes: { type: "number" },
+    status: { type: "string" },
+    notes: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  pilots: {
+    id: { type: "nonEmptyString" },
+    name: { type: "string" },
+    hasLicense: { type: "boolean" },
+    licenseType: { type: "string" },
+    licenseNumber: { type: "string" },
+    status: { type: "string" },
+    notes: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  flightRecords: {
+    id: { type: "nonEmptyString" },
+    status: { type: "string" },
+    aircraftId: { type: "string" },
+    pilotId: { type: "string" },
+    purpose: { type: "string" },
+    route: { type: "string" },
+    waypoints: { type: "string" },
+    prohibitedAirspace: { type: "string" },
+    flightMethod: { type: "string" },
+    takeoffLocation: { type: "string" },
+    takeoffAt: { type: "string" },
+    landingLocation: { type: "string" },
+    landingAt: { type: "string" },
+    flightMinutes: { type: "number", nullable: true },
+    manuallyAdjusted: { type: "boolean" },
+    safetyIssue: { type: "string" },
+    safetyDetails: { type: "string" },
+    aircraftCondition: { type: "string" },
+    specialNotes: { type: "string" },
+    aircraftSnapshot: { type: "object", nullable: true },
+    pilotSnapshot: { type: "object", nullable: true },
+    completedAt: { type: "string" },
+    cancelledAt: { type: "string" },
+    cancelReason: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  defects: {
+    id: { type: "nonEmptyString" },
+    aircraftId: { type: "string" },
+    flightRecordId: { type: "string" },
+    date: { type: "dateString" },
+    description: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  editHistories: {
+    id: { type: "nonEmptyString" },
+    recordType: { type: "string" },
+    recordId: { type: "string" },
+    previousRevision: { type: "number" },
+    beforeData: { type: "object" },
+    editedAt: { type: "string" },
+    editReason: { type: "string" }
+  }
+};
+
+function hasExactStoreKeys(obj) {
+  if (!isPlainObject(obj)) return false;
+  const keys = Object.keys(obj);
+  if (keys.length !== STORE_KEYS.length) return false;
+  return STORE_KEYS.every(k => Object.prototype.hasOwnProperty.call(obj, k));
+}
+
+function validateAndParseBackup(rawText, existingIdsByStore) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(parsed)) return null;
+  if (parsed.format !== FORMAT_NAME) return null;
+  if (parsed.version !== FORMAT_VERSION) return null;
+  if (!hasExactStoreKeys(parsed.counts)) return null;
+  if (!hasExactStoreKeys(parsed.data)) return null;
+
+  const fileIdsByStore = {};
+
+  for (const storeKey of STORE_KEYS) {
+    const records = parsed.data[storeKey];
+    const count = parsed.counts[storeKey];
+    if (!Array.isArray(records)) return null;
+    if (!isFiniteNumber(count) || count !== records.length) return null;
+
+    const specs = FIELD_SPECS[storeKey];
+    const idSet = new Set();
+
+    for (const rec of records) {
+      if (!isPlainObject(rec)) return null;
+      if (typeof rec.id !== "string" || rec.id.length === 0) return null;
+      if (idSet.has(rec.id)) return null;
+      idSet.add(rec.id);
+
+      for (const [field, spec] of Object.entries(specs)) {
+        if (field === "id") continue;
+        if (Object.prototype.hasOwnProperty.call(rec, field)) {
+          if (!checkFieldType(rec[field], spec)) return null;
+        }
+      }
+    }
+
+    fileIdsByStore[storeKey] = idSet;
+  }
+
+  const aircraftAvailable = id =>
+    existingIdsByStore.aircraft.has(id) || fileIdsByStore.aircraft.has(id);
+  const pilotAvailable = id =>
+    existingIdsByStore.pilots.has(id) || fileIdsByStore.pilots.has(id);
+
+  for (const fr of parsed.data.flightRecords) {
+    if (fr.aircraftId && !aircraftAvailable(fr.aircraftId)) return null;
+    if (fr.pilotId && !pilotAvailable(fr.pilotId)) return null;
+  }
+
+  for (const df of parsed.data.defects) {
+    if (df.aircraftId && !aircraftAvailable(df.aircraftId)) return null;
+  }
+
+  return parsed.data;
+}
+
+async function fetchAllRecords(db) {
+  const tx = db.transaction(STORE_KEYS, "readonly");
+  const data = {};
+  const counts = {};
+
+  for (const key of STORE_KEYS) {
+    const list = await requestResult(tx.objectStore(key).getAll());
+    data[key] = list;
+    counts[key] = list.length;
+  }
+
+  await transactionDone(tx);
+  return { data, counts };
+}
+
+async function fetchExistingIds(db) {
+  const tx = db.transaction(STORE_KEYS, "readonly");
+  const idsByStore = {};
+
+  for (const key of STORE_KEYS) {
+    const keys = await requestResult(tx.objectStore(key).getAllKeys());
+    idsByStore[key] = new Set(keys);
+  }
+
+  await transactionDone(tx);
+  return idsByStore;
+}
+
+function clearPreviewAndResult() {
+  elements.previewArea.hidden = true;
+  elements.previewArea.innerHTML = "";
+  elements.resultArea.hidden = true;
+  elements.resultArea.innerHTML = "";
+}
+
+function resetFileInput() {
+  elements.backupFileInput.value = "";
+}
+
+function renderPreview(data, existingIdsByStore) {
+  clearPreviewAndResult();
+  setMessage(elements.importMessage, "");
+
+  const planRows = [];
+  let totalToAdd = 0;
+  let totalSkipped = 0;
+
+  for (const { key, label } of STORES) {
+    const existingSet = existingIdsByStore[key];
+    let toAdd = 0;
+    let skipped = 0;
+    for (const rec of data[key]) {
+      if (existingSet.has(rec.id)) {
+        skipped += 1;
+      } else {
+        toAdd += 1;
+      }
+    }
+    totalToAdd += toAdd;
+    totalSkipped += skipped;
+    planRows.push({ label, toAdd });
+  }
+
+  const fragment = document.createDocumentFragment();
+
+  if (totalToAdd === 0) {
+    const noNewP = document.createElement("p");
+    noNewP.textContent = MSG_NO_NEW;
+    fragment.appendChild(noNewP);
+
+    if (totalSkipped > 0) {
+      const skipP = document.createElement("p");
+      skipP.textContent = MSG_SKIP(totalSkipped);
+      fragment.appendChild(skipP);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "subtle";
+    closeBtn.textContent = MSG_CLOSE;
+    closeBtn.addEventListener("click", () => {
+      pendingImport = null;
+      clearPreviewAndResult();
+      resetFileInput();
+    });
+    actions.appendChild(closeBtn);
+    fragment.appendChild(actions);
+  } else {
+    for (const row of planRows) {
+      const p = document.createElement("p");
+      p.textContent = `${row.label}：追加予定 ${row.toAdd}件`;
+      fragment.appendChild(p);
+    }
+
+    if (totalSkipped > 0) {
+      const skipP = document.createElement("p");
+      skipP.textContent = MSG_SKIP(totalSkipped);
+      fragment.appendChild(skipP);
+    }
+
+    const reviveP = document.createElement("p");
+    reviveP.textContent = MSG_REVIVE;
+    fragment.appendChild(reviveP);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "primary";
+    confirmBtn.textContent = MSG_CONFIRM;
+    confirmBtn.addEventListener("click", () => {
+      executeImport(confirmBtn);
+    });
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "subtle";
+    closeBtn.textContent = MSG_CLOSE;
+    closeBtn.addEventListener("click", () => {
+      pendingImport = null;
+      clearPreviewAndResult();
+      resetFileInput();
+    });
+
+    actions.appendChild(confirmBtn);
+    actions.appendChild(closeBtn);
+    fragment.appendChild(actions);
+  }
+
+  elements.previewArea.appendChild(fragment);
+  elements.previewArea.hidden = false;
+}
+
+function renderResult(addedCounts, totalSkipped) {
+  clearPreviewAndResult();
+
+  const fragment = document.createDocumentFragment();
+
+  const doneP = document.createElement("p");
+  doneP.textContent = MSG_IMPORT_DONE;
+  fragment.appendChild(doneP);
+
+  for (const { key, label } of STORES) {
+    const p = document.createElement("p");
+    p.textContent = `${label}：追加 ${addedCounts[key]}件`;
+    fragment.appendChild(p);
+  }
+
+  if (totalSkipped > 0) {
+    const skipP = document.createElement("p");
+    skipP.textContent = MSG_SKIP(totalSkipped);
+    fragment.appendChild(skipP);
+  }
+
+  const reopenP = document.createElement("p");
+  reopenP.textContent = MSG_REOPEN_PAGES;
+  fragment.appendChild(reopenP);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "subtle";
+  closeBtn.textContent = MSG_CLOSE;
+  closeBtn.addEventListener("click", () => {
+    clearPreviewAndResult();
+  });
+  actions.appendChild(closeBtn);
+  fragment.appendChild(actions);
+
+  elements.resultArea.appendChild(fragment);
+  elements.resultArea.hidden = false;
+}
+
+async function handleExport() {
+  elements.exportButton.disabled = true;
+  setMessage(elements.exportMessage, "");
+
+  let db = null;
+  try {
+    db = await openStep2Database();
+    const { data, counts } = await fetchAllRecords(db);
+
+    const payload = {
+      format: FORMAT_NAME,
+      version: FORMAT_VERSION,
+      exportedAt: new Date().toISOString(),
+      counts,
+      data
+    };
+
+    const jsonText = JSON.stringify(payload, null, 2);
+    const blob = new Blob([jsonText], { type: "application/json" });
+    const fileName = buildFileName(new Date());
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 30000);
+
+    setMessage(elements.exportMessage, MSG_EXPORT_SUCCESS, "success");
+  } catch {
+    setMessage(elements.exportMessage, MSG_EXPORT_ERROR, "error");
+  } finally {
+    if (db) db.close();
+    elements.exportButton.disabled = false;
+  }
+}
+
+async function handleFileSelected(event) {
+  if (isSaving) return;
+
+  const seq = ++readSeq;
+  const files = event.target.files;
+  const file = files && files[0] ? files[0] : null;
+
+  if (!file) {
+    resetFileInput();
+    if (seq === readSeq) {
+      pendingImport = null;
+      clearPreviewAndResult();
+      setMessage(elements.importMessage, MSG_NO_FILE, "error");
+    }
+    return;
+  }
+
+  elements.selectFileButton.disabled = true;
+
+  let rawText;
+  try {
+    rawText = await file.text();
+  } catch {
+    resetFileInput();
+    if (seq === readSeq) {
+      pendingImport = null;
+      clearPreviewAndResult();
+      setMessage(elements.importMessage, MSG_READ_ERROR, "error");
+      elements.selectFileButton.disabled = false;
+    }
+    return;
+  }
+
+  if (seq !== readSeq) {
+    return;
+  }
+
+  let db = null;
+  try {
+    db = await openStep2Database();
+    const existingIdsByStore = await fetchExistingIds(db);
+
+    if (seq !== readSeq) return;
+
+    const validatedData = validateAndParseBackup(rawText, existingIdsByStore);
+    if (!validatedData) {
+      pendingImport = null;
+      clearPreviewAndResult();
+      setMessage(elements.importMessage, MSG_INVALID_FILE, "error");
+      return;
+    }
+
+    pendingImport = validatedData;
+    renderPreview(validatedData, existingIdsByStore);
+  } catch {
+    if (seq === readSeq) {
+      pendingImport = null;
+      clearPreviewAndResult();
+      setMessage(elements.importMessage, MSG_INVALID_FILE, "error");
+    }
+  } finally {
+    if (db) db.close();
+    resetFileInput();
+    if (seq === readSeq) {
+      elements.selectFileButton.disabled = false;
+    }
+  }
+}
+
+async function executeImport(confirmBtn) {
+  if (isSaving || !pendingImport) return;
+
+  const dataToSave = pendingImport;
+  isSaving = true;
+  confirmBtn.disabled = true;
+  elements.selectFileButton.disabled = true;
+  elements.backupFileInput.disabled = true;
+  setMessage(elements.importMessage, "");
+
+  let db = null;
+  try {
+    db = await openStep2Database();
+    const tx = db.transaction(STORE_KEYS, "readwrite");
+
+    const existingIdsByStore = {};
+    for (const key of STORE_KEYS) {
+      const keys = await requestResult(tx.objectStore(key).getAllKeys());
+      existingIdsByStore[key] = new Set(keys);
+    }
+
+    const toAddByStore = {};
+    const addedCounts = {};
+    let totalSkipped = 0;
+
+    for (const key of STORE_KEYS) {
+      const existingSet = existingIdsByStore[key];
+      const list = [];
+      for (const rec of dataToSave[key]) {
+        if (existingSet.has(rec.id)) {
+          totalSkipped += 1;
+        } else {
+          list.push(rec);
+        }
+      }
+      toAddByStore[key] = list;
+      addedCounts[key] = list.length;
+    }
+
+    const aircraftAvailable = id =>
+      existingIdsByStore.aircraft.has(id) ||
+      toAddByStore.aircraft.some(r => r.id === id);
+    const pilotAvailable = id =>
+      existingIdsByStore.pilots.has(id) ||
+      toAddByStore.pilots.some(r => r.id === id);
+
+    let refInvalid = false;
+    for (const fr of toAddByStore.flightRecords) {
+      if ((fr.aircraftId && !aircraftAvailable(fr.aircraftId)) ||
+          (fr.pilotId && !pilotAvailable(fr.pilotId))) {
+        refInvalid = true;
+        break;
+      }
+    }
+    if (!refInvalid) {
+      for (const df of toAddByStore.defects) {
+        if (df.aircraftId && !aircraftAvailable(df.aircraftId)) {
+          refInvalid = true;
+          break;
+        }
+      }
+    }
+
+    if (refInvalid) {
+      try {
+        tx.abort();
+      } catch {
+        // ignore
+      }
+      await transactionDone(tx).catch(() => {});
+      throw new Error("Reference check failed");
+    }
+
+    try {
+      for (const key of STORE_KEYS) {
+        const store = tx.objectStore(key);
+        for (const rec of toAddByStore[key]) {
+          store.add(rec);
+        }
+      }
+    } catch (addError) {
+      try {
+        tx.abort();
+      } catch {
+        // ignore
+      }
+      throw addError;
+    }
+
+    await transactionDone(tx);
+
+    pendingImport = null;
+    renderResult(addedCounts, totalSkipped);
+  } catch {
+    pendingImport = null;
+    clearPreviewAndResult();
+    setMessage(elements.importMessage, MSG_SAVE_ERROR, "error");
+  } finally {
+    if (db) db.close();
+    isSaving = false;
+    resetFileInput();
+    elements.selectFileButton.disabled = false;
+    elements.backupFileInput.disabled = false;
+  }
+}
+
+async function init() {
+  elements.exportButton.addEventListener("click", handleExport);
+  elements.selectFileButton.addEventListener("click", () => {
+    if (isSaving) return;
+    elements.backupFileInput.click();
+  });
+  elements.backupFileInput.addEventListener("change", handleFileSelected);
+
+  let db = null;
+  try {
+    db = await openStep2Database();
+    elements.dbStatus.textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+  } catch (error) {
+    elements.dbStatus.textContent = error.message || "データベースを開けませんでした。";
+  } finally {
+    if (db) db.close();
+  }
+}
+
+init();
