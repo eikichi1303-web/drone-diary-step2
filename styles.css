@@ -49,10 +49,11 @@ small { display: block; font-weight: 400; margin-top: 5px; line-height: 1.5; }
 .conditional-box { background: #f8f6f1; border: 1px solid #dfcfb4; border-radius: 9px; padding: 15px; margin: 10px 0 16px; }
 .hours-field { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 0; min-width: 0; }
 .hours-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.filter-bar .hours-field { padding: 12px 8px; }
 .filter-bar .hours-inputs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .filter-bar .hours-inputs label { min-width: 0; }
 .filter-bar .hours-inputs input { min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; }
-.filter-bar .hours-inputs input[type="date"] { padding: 10px 6px; }
+.filter-bar .hours-inputs input[type="date"] { padding: 10px 4px; font-size: .8rem; }
 .full-width { margin: 14px 0; }
 .actions { display: flex; gap: 9px; margin-top: 18px; }
 .form-message { color: #9b3b2f; min-height: 1.3em; }
