@@ -234,6 +234,44 @@
           <button type="button" id="cancelEditButton" class="subtle">キャンセル</button>
         </div>
       </form>
+
+      <div id="flightDefectsSection" class="conditional-box" hidden>
+        <div class="section-heading">
+          <h3>不具合</h3>
+          <button type="button" id="flightDefectRegisterButton" class="subtle">不具合を登録</button>
+        </div>
+        <div id="flightDefectList" class="defect-list"></div>
+        <p id="flightDefectEmpty" class="muted" hidden>不具合はありません。</p>
+
+        <div id="flightDefectEditor" class="defect-editor" hidden>
+          <h4 id="flightDefectTitle">不具合の登録</h4>
+          <input type="hidden" id="flightDefectId">
+          <div class="form-grid">
+            <label>使用する機体
+              <select id="flightDefectAircraftSelect"></select>
+            </label>
+            <label>日付
+              <input id="flightDefectDateInput" type="date">
+            </label>
+          </div>
+          <label class="full-width">不具合の内容
+            <textarea id="flightDefectDescInput" rows="3" maxlength="3000"></textarea>
+          </label>
+          <label class="full-width">関係する飛行記録
+            <select id="flightDefectFlightSelect"></select>
+          </label>
+          <div id="flightDefectReasonWrap" class="full-width" hidden>
+            <label>編集理由（必須）
+              <textarea id="flightDefectReasonInput" rows="2" maxlength="1000"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" id="flightDefectSaveButton" class="primary">保存する</button>
+            <button type="button" id="flightDefectCancelButton" class="subtle">キャンセル</button>
+          </div>
+        </div>
+        <p id="flightDefectMessage" class="form-message" role="alert"></p>
+      </div>
     </section>
 
     <p id="formMessage" class="form-message" role="alert"></p>

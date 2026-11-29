@@ -3,7 +3,8 @@ const REQUIRED_STORES = [
   "aircraft",
   "editHistories",
   "pilots",
-  "flightRecords"
+  "flightRecords",
+  "defects"
 ];
 
 function createMissingStores(db, transaction) {
@@ -51,6 +52,22 @@ function createMissingStores(db, transaction) {
 
     if (!store.indexNames.contains("takeoffAt")) {
       store.createIndex("takeoffAt", "takeoffAt", { unique: false });
+    }
+  }
+
+  if (!db.objectStoreNames.contains("defects")) {
+    const store = db.createObjectStore("defects", { keyPath: "id" });
+    store.createIndex("aircraftId", "aircraftId", { unique: false });
+    store.createIndex("flightRecordId", "flightRecordId", { unique: false });
+  } else {
+    const store = transaction.objectStore("defects");
+
+    if (!store.indexNames.contains("aircraftId")) {
+      store.createIndex("aircraftId", "aircraftId", { unique: false });
+    }
+
+    if (!store.indexNames.contains("flightRecordId")) {
+      store.createIndex("flightRecordId", "flightRecordId", { unique: false });
     }
   }
 }
@@ -143,6 +160,17 @@ export async function openStep2Database() {
           !store.indexNames.contains("pilotId") ||
           !store.indexNames.contains("status") ||
           !store.indexNames.contains("takeoffAt")
+        );
+      })()) ||
+
+    (db.objectStoreNames.contains("defects") &&
+      (() => {
+        const store = db.transaction(["defects"], "readonly")
+          .objectStore("defects");
+
+        return (
+          !store.indexNames.contains("aircraftId") ||
+          !store.indexNames.contains("flightRecordId")
         );
       })());
 

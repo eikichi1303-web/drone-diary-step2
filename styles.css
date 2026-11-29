@@ -18,10 +18,11 @@ body { margin: 0; background: var(--paper); color: var(--ink); font-family: syst
 .notice { border-left: 4px solid var(--gold); }
 .notice p { margin: 6px 0 0; color: var(--muted); }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-h1, h2, h3 { color: var(--navy); margin: 0 0 14px; }
+h1, h2, h3, h4 { color: var(--navy); margin: 0 0 14px; }
 h1 { font-size: 1.5rem; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: 1rem; }
+h4 { font-size: .95rem; }
 button { border: 1px solid var(--gold); border-radius: 8px; padding: 10px 16px; font: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 .primary { color: white; background: var(--navy); }
@@ -47,6 +48,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #B08D5744; border
 small { display: block; font-weight: 400; margin-top: 5px; line-height: 1.5; }
 .required { color: #9b3b2f; font-size: .75rem; margin-left: 4px; }
 .conditional-box { background: #f8f6f1; border: 1px solid #dfcfb4; border-radius: 9px; padding: 15px; margin: 10px 0 16px; }
+.defect-list { display: grid; gap: 8px; margin-top: 10px; }
+.defect-item { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.defect-meta { color: var(--muted); font-size: .85rem; margin-top: 2px; overflow-wrap: anywhere; word-break: break-word; }
+.defect-desc { font-size: .9rem; margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.defect-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.defect-editor { margin-top: 14px; padding-top: 12px; border-top: 1px solid #dfcfb4; }
 .hours-field { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 0; min-width: 0; }
 .hours-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .filter-bar .hours-field { padding: 12px 8px; }

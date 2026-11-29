@@ -23,6 +23,18 @@ let editStartedUpdatedAt = "";
 let cancelStartedUpdatedAt = "";
 let renderSequence = 0;
 
+let defectActionInProgress = false;
+let defectFormMode = ""; // "" | "create" | "edit"
+let defectEditingId = "";
+let defectEditingRevision = null;
+let defectFixedAircraftId = "";
+let defectFixedFlightRecordId = "";
+let defectContextFlightRecordId = "";
+let defectContextAircraftId = "";
+let defectPanelAllowRegister = false;
+let defectPanelReadOnly = false;
+let defectPanelHasRecord = false;
+
 let filterKeyword = "";
 let filterStatus = "ALL";
 let filterAircraftId = "";
@@ -109,6 +121,595 @@ function showMessage(message, isError = true) {
   }
 }
 
+function getTodayJapanDateString() {
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const part = type => parts.find(item => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function isValidJapanDateString(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [yStr, mStr, dStr] = value.split("-");
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (!Number.isSafeInteger(year) || !Number.isSafeInteger(month) || !Number.isSafeInteger(day)) {
+    return false;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const checkDate = new Date(Date.UTC(year, month - 1, day));
+  return (
+    checkDate.getUTCFullYear() === year &&
+    checkDate.getUTCMonth() === month - 1 &&
+    checkDate.getUTCDate() === day
+  );
+}
+
+function compareDefectRecords(a, b) {
+  const dateCmp = String(b.date ?? "").localeCompare(String(a.date ?? ""));
+  if (dateCmp !== 0) return dateCmp;
+  const c1 = compareDateValues(a.createdAt, b.createdAt, false, false);
+  if (c1 !== 0) return c1;
+  return compareStrings(a.id, b.id, false);
+}
+
+function formatFlightOptionLabel(record, aircraftNameById) {
+  const takeoff = formatJapanDateTime(record.takeoffAt);
+  const acName = record.aircraftId ? (aircraftNameById.get(record.aircraftId) ?? "") : "";
+  const purpose = record.purpose ? `｜${record.purpose}` : "";
+  return acName ? `${takeoff}（${acName}${purpose}）` : `${takeoff}${purpose}`;
+}
+
+function hideDefectEditor() {
+  defectFormMode = "";
+  defectEditingId = "";
+  defectEditingRevision = null;
+  defectFixedAircraftId = "";
+  defectFixedFlightRecordId = "";
+  const box = $("flightDefectEditor");
+  if (box) box.hidden = true;
+  if ($("flightDefectId")) $("flightDefectId").value = "";
+  if ($("flightDefectTitle")) $("flightDefectTitle").textContent = "";
+  if ($("flightDefectAircraftSelect")) {
+    $("flightDefectAircraftSelect").replaceChildren();
+    $("flightDefectAircraftSelect").disabled = false;
+  }
+  if ($("flightDefectDateInput")) {
+    $("flightDefectDateInput").value = "";
+    $("flightDefectDateInput").disabled = false;
+  }
+  if ($("flightDefectDescInput")) {
+    $("flightDefectDescInput").value = "";
+    $("flightDefectDescInput").disabled = false;
+  }
+  if ($("flightDefectFlightSelect")) {
+    $("flightDefectFlightSelect").replaceChildren();
+    $("flightDefectFlightSelect").disabled = false;
+  }
+  if ($("flightDefectReasonInput")) {
+    $("flightDefectReasonInput").value = "";
+    $("flightDefectReasonInput").disabled = false;
+  }
+  if ($("flightDefectReasonWrap")) {
+    $("flightDefectReasonWrap").hidden = true;
+  }
+  if ($("flightDefectMessage")) {
+    $("flightDefectMessage").textContent = "";
+    $("flightDefectMessage").classList.remove("is-error", "is-success");
+  }
+}
+
+function showDefectMessage(message, isError = true) {
+  const el = $("flightDefectMessage");
+  if (!el) return;
+  const text = message ?? "";
+  el.textContent = text;
+  el.classList.remove("is-error", "is-success");
+  if (text !== "") {
+    el.classList.add(isError ? "is-error" : "is-success");
+  }
+}
+
+function resetDefectSection() {
+  defectContextFlightRecordId = "";
+  defectContextAircraftId = "";
+  defectPanelAllowRegister = false;
+  defectPanelReadOnly = false;
+  defectPanelHasRecord = false;
+  hideDefectEditor();
+  const sec = $("flightDefectsSection");
+  if (sec) sec.hidden = true;
+  if ($("flightDefectList")) $("flightDefectList").replaceChildren();
+  if ($("flightDefectEmpty")) $("flightDefectEmpty").hidden = true;
+  if ($("flightDefectRegisterButton")) {
+    $("flightDefectRegisterButton").hidden = true;
+    $("flightDefectRegisterButton").disabled = true;
+  }
+}
+
+async function populateDefectAircraftSelect(selectedAircraftId, includeCurrentEvenIfStopped = false) {
+  const select = $("flightDefectAircraftSelect");
+  if (!select) return;
+  const tx = db.transaction(["aircraft"], "readonly");
+  const allAircraft = await requestResult(tx.objectStore("aircraft").getAll());
+  await transactionDone(tx);
+
+  allAircraft.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
+  select.replaceChildren();
+  select.add(new Option("選択してください", ""));
+
+  const activeList = allAircraft.filter(item => item.status === "使用中");
+  for (const item of activeList) {
+    select.add(new Option(`${item.name}（${item.registrationMark || "登録記号なし"}）`, item.id));
+  }
+  if (selectedAircraftId && !activeList.some(item => item.id === selectedAircraftId)) {
+    const target = allAircraft.find(item => item.id === selectedAircraftId);
+    if (target && (includeCurrentEvenIfStopped || target.status === "使用中")) {
+      const suffix = target.status === "使用停止" ? "（使用停止）" : "";
+      select.add(new Option(`${target.name}${suffix}`, target.id));
+    }
+  }
+  select.value = selectedAircraftId || "";
+}
+
+async function populateDefectFlightSelect(aircraftId, selectedFlightId, fixedFlightRecordId = "", mode = "create") {
+  const select = $("flightDefectFlightSelect");
+  if (!select) return;
+  const tx = db.transaction(["flightRecords", "aircraft"], "readonly");
+  const allFlights = await requestResult(tx.objectStore("flightRecords").getAll());
+  const allAircraft = await requestResult(tx.objectStore("aircraft").getAll());
+  await transactionDone(tx);
+
+  const aircraftNameById = new Map(allAircraft.map(item => [item.id, item.name ?? ""]));
+  select.replaceChildren();
+
+  if (mode === "create" && fixedFlightRecordId) {
+    const fixedRecord = allFlights.find(item => item.id === fixedFlightRecordId);
+    if (fixedRecord) {
+      select.add(new Option(formatFlightOptionLabel(fixedRecord, aircraftNameById), fixedRecord.id));
+      select.value = fixedRecord.id;
+      return;
+    }
+  }
+
+  select.add(new Option("選択しない", ""));
+  const matchingFlights = aircraftId
+    ? allFlights.filter(item => item.aircraftId === aircraftId)
+    : [];
+  matchingFlights.sort((a, b) => {
+    const c1 = compareDateValues(a.takeoffAt, b.takeoffAt, false, true);
+    if (c1 !== 0) return c1;
+    return compareDateValues(a.createdAt, b.createdAt, false, false);
+  });
+
+  for (const item of matchingFlights) {
+    select.add(new Option(formatFlightOptionLabel(item, aircraftNameById), item.id));
+  }
+
+  if (selectedFlightId) {
+    const existsInOptions = [...select.options].some(opt => opt.value === selectedFlightId);
+    if (!existsInOptions) {
+      const currentFlight = allFlights.find(item => item.id === selectedFlightId);
+      const label = currentFlight
+        ? formatFlightOptionLabel(currentFlight, aircraftNameById)
+        : selectedFlightId;
+      select.add(new Option(label, selectedFlightId));
+    }
+    select.value = selectedFlightId;
+  } else {
+    select.value = "";
+  }
+}
+
+async function openDefectCreateForm() {
+  if (!defectPanelAllowRegister || defectPanelReadOnly || !defectContextFlightRecordId) return;
+  const tx = db.transaction(["flightRecords"], "readonly");
+  const savedRecord = await requestResult(tx.objectStore("flightRecords").get(defectContextFlightRecordId));
+  await transactionDone(tx);
+  if (!savedRecord) {
+    showDefectMessage("対象の飛行記録が見つかりません。", true);
+    return;
+  }
+
+  defectFormMode = "create";
+  defectEditingId = "";
+  defectEditingRevision = null;
+  defectFixedAircraftId = savedRecord.aircraftId || "";
+  defectFixedFlightRecordId = savedRecord.id;
+
+  $("flightDefectId").value = "";
+  $("flightDefectTitle").textContent = "不具合の登録";
+  if ($("flightDefectReasonWrap")) $("flightDefectReasonWrap").hidden = true;
+  if ($("flightDefectReasonInput")) $("flightDefectReasonInput").value = "";
+  if ($("flightDefectMessage")) {
+    $("flightDefectMessage").textContent = "";
+    $("flightDefectMessage").classList.remove("is-error", "is-success");
+  }
+
+  await populateDefectAircraftSelect(defectFixedAircraftId, true);
+  await populateDefectFlightSelect(defectFixedAircraftId, defectFixedFlightRecordId, defectFixedFlightRecordId, "create");
+
+  $("flightDefectAircraftSelect").disabled = true;
+  $("flightDefectFlightSelect").disabled = true;
+  $("flightDefectDateInput").value = getTodayJapanDateString();
+  $("flightDefectDateInput").disabled = defectActionInProgress;
+  $("flightDefectDescInput").value = "";
+  $("flightDefectDescInput").disabled = defectActionInProgress;
+
+  $("flightDefectEditor").hidden = false;
+  $("flightDefectEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function openDefectEditForm(defectRecord) {
+  if (defectPanelReadOnly || !defectRecord) return;
+  const tx = db.transaction(["defects"], "readonly");
+  const latestDefect = await requestResult(tx.objectStore("defects").get(defectRecord.id));
+  await transactionDone(tx);
+  if (!latestDefect) {
+    showDefectMessage("他の画面で更新されました。再読み込みしてください。", true);
+    return;
+  }
+
+  defectFormMode = "edit";
+  defectEditingId = latestDefect.id;
+  defectEditingRevision = latestDefect.revision;
+  defectFixedAircraftId = "";
+  defectFixedFlightRecordId = "";
+
+  $("flightDefectId").value = latestDefect.id;
+  $("flightDefectTitle").textContent = "不具合の編集";
+  if ($("flightDefectReasonWrap")) $("flightDefectReasonWrap").hidden = false;
+  if ($("flightDefectReasonInput")) {
+    $("flightDefectReasonInput").value = "";
+    $("flightDefectReasonInput").disabled = defectActionInProgress;
+  }
+  if ($("flightDefectMessage")) {
+    $("flightDefectMessage").textContent = "";
+    $("flightDefectMessage").classList.remove("is-error", "is-success");
+  }
+
+  await populateDefectAircraftSelect(latestDefect.aircraftId || "", true);
+  await populateDefectFlightSelect(latestDefect.aircraftId || "", latestDefect.flightRecordId || "", "", "edit");
+
+  $("flightDefectAircraftSelect").disabled = defectActionInProgress;
+  $("flightDefectFlightSelect").disabled = defectActionInProgress;
+  $("flightDefectDateInput").value = latestDefect.date || "";
+  $("flightDefectDateInput").disabled = defectActionInProgress;
+  $("flightDefectDescInput").value = latestDefect.description ?? "";
+  $("flightDefectDescInput").disabled = defectActionInProgress;
+
+  $("flightDefectEditor").hidden = false;
+  $("flightDefectEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function renderFlightDefectsSection(flightRecordId, aircraftId, allowRegister, readOnly) {
+  const sec = $("flightDefectsSection");
+  if (!sec) return;
+
+  defectContextFlightRecordId = flightRecordId || "";
+  defectContextAircraftId = aircraftId || "";
+  defectPanelAllowRegister = Boolean(allowRegister);
+  defectPanelReadOnly = Boolean(readOnly);
+  defectPanelHasRecord = Boolean(flightRecordId);
+
+  if (!flightRecordId) {
+    sec.hidden = true;
+    hideDefectEditor();
+    return;
+  }
+
+  sec.hidden = false;
+  const regBtn = $("flightDefectRegisterButton");
+  if (regBtn) {
+    regBtn.hidden = !defectPanelAllowRegister || defectPanelReadOnly;
+    regBtn.disabled = defectActionInProgress || !defectPanelAllowRegister || defectPanelReadOnly;
+  }
+  if (defectPanelReadOnly) {
+    hideDefectEditor();
+  }
+
+  const tx = db.transaction(["defects"], "readonly");
+  const matched = await requestResult(
+    tx.objectStore("defects").index("flightRecordId").getAll(IDBKeyRange.only(flightRecordId))
+  );
+  await transactionDone(tx);
+
+  matched.sort(compareDefectRecords);
+
+  const listEl = $("flightDefectList");
+  const emptyEl = $("flightDefectEmpty");
+  if (!listEl || !emptyEl) return;
+  listEl.replaceChildren();
+
+  if (matched.length === 0) {
+    emptyEl.hidden = false;
+    return;
+  }
+  emptyEl.hidden = true;
+
+  for (const defect of matched) {
+    const item = document.createElement("div");
+    item.className = "defect-item";
+
+    const meta = document.createElement("div");
+    meta.className = "defect-meta";
+    meta.textContent = defect.date || "";
+
+    const desc = document.createElement("div");
+    desc.className = "defect-desc";
+    desc.textContent = defect.description ?? "";
+
+    item.append(meta, desc);
+
+    if (!defectPanelReadOnly) {
+      const actions = document.createElement("div");
+      actions.className = "defect-actions";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "subtle";
+      editBtn.textContent = "編集";
+      editBtn.disabled = defectActionInProgress;
+      editBtn.addEventListener("click", () => openDefectEditForm(defect));
+      actions.append(editBtn);
+      item.append(actions);
+    }
+
+    listEl.append(item);
+  }
+}
+
+async function saveFlightDefect() {
+  if (defectActionInProgress || defectPanelReadOnly) return;
+  if (defectFormMode !== "create" && defectFormMode !== "edit") return;
+
+  defectActionInProgress = true;
+  showDefectMessage("");
+  if ($("flightDefectSaveButton")) $("flightDefectSaveButton").disabled = true;
+  if ($("flightDefectRegisterButton")) $("flightDefectRegisterButton").disabled = true;
+
+  try {
+    if (defectFormMode === "create") {
+      const aircraftId = defectFixedAircraftId;
+      const flightRecordId = defectFixedFlightRecordId;
+      const rawDate = $("flightDefectDateInput") ? $("flightDefectDateInput").value.trim() : "";
+      const rawDesc = $("flightDefectDescInput") ? $("flightDefectDescInput").value : "";
+
+      if (!aircraftId) {
+        showDefectMessage("対象の機体が見つかりません。", true);
+        return;
+      }
+      if (!rawDate) {
+        showDefectMessage("日付を入力してください。", true);
+        return;
+      }
+      if (!isValidJapanDateString(rawDate)) {
+        showDefectMessage("存在しない日付です。日付を確認してください。", true);
+        return;
+      }
+      const trimmedDesc = rawDesc.trim();
+      if (!trimmedDesc) {
+        showDefectMessage("不具合の内容を入力してください。", true);
+        return;
+      }
+      if (trimmedDesc.length > 3000) {
+        showDefectMessage("保存に失敗しました。", true);
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const newDefect = {
+        id: uuidV4(),
+        aircraftId,
+        flightRecordId: flightRecordId || "",
+        date: rawDate,
+        description: trimmedDesc,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now
+      };
+
+      const tx = db.transaction(["aircraft", "flightRecords", "defects"], "readwrite");
+      let failureReason = "";
+      const done = createTransactionWaiter(tx, () => failureReason);
+
+      const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(aircraftId));
+      if (!aircraftRecord) {
+        failureReason = "対象の機体が見つかりません。";
+        tx.abort();
+        try { await done; } catch (_) {}
+        showDefectMessage(failureReason, true);
+        return;
+      }
+
+      if (newDefect.flightRecordId) {
+        const flightRecord = await requestResult(tx.objectStore("flightRecords").get(newDefect.flightRecordId));
+        if (!flightRecord || flightRecord.aircraftId !== aircraftId) {
+          failureReason = "関係する飛行記録は、この機体の飛行記録から選んでください。";
+          tx.abort();
+          try { await done; } catch (_) {}
+          showDefectMessage(failureReason, true);
+          return;
+        }
+      }
+
+      tx.objectStore("defects").add(newDefect);
+      await done;
+
+      await renderFlightDefectsSection(
+        defectContextFlightRecordId,
+        defectContextAircraftId,
+        defectPanelAllowRegister,
+        defectPanelReadOnly
+      );
+      hideDefectEditor();
+      showDefectMessage("不具合を登録しました。", false);
+      return;
+    }
+
+    // 編集モード
+    const id = $("flightDefectId") ? $("flightDefectId").value : defectEditingId;
+    const selectedAircraftId = $("flightDefectAircraftSelect") ? $("flightDefectAircraftSelect").value : "";
+    const rawDate = $("flightDefectDateInput") ? $("flightDefectDateInput").value.trim() : "";
+    const rawDesc = $("flightDefectDescInput") ? $("flightDefectDescInput").value : "";
+    const selectedFlightRecordId = $("flightDefectFlightSelect") ? $("flightDefectFlightSelect").value : "";
+    const rawReason = $("flightDefectReasonInput") ? $("flightDefectReasonInput").value : "";
+
+    if (!selectedAircraftId) {
+      showDefectMessage("機体を選択してください。", true);
+      return;
+    }
+    if (!rawDate) {
+      showDefectMessage("日付を入力してください。", true);
+      return;
+    }
+    if (!isValidJapanDateString(rawDate)) {
+      showDefectMessage("存在しない日付です。日付を確認してください。", true);
+      return;
+    }
+    const trimmedDesc = rawDesc.trim();
+    if (!trimmedDesc) {
+      showDefectMessage("不具合の内容を入力してください。", true);
+      return;
+    }
+    if (trimmedDesc.length > 3000) {
+      showDefectMessage("保存に失敗しました。", true);
+      return;
+    }
+
+    const tx = db.transaction(["defects", "editHistories", "aircraft", "flightRecords"], "readwrite");
+    let failureReason = "";
+    let isNoChangeMsg = false;
+    const done = createTransactionWaiter(tx, () => failureReason);
+
+    const defectStore = tx.objectStore("defects");
+    const historyStore = tx.objectStore("editHistories");
+    const aircraftStore = tx.objectStore("aircraft");
+    const flightStore = tx.objectStore("flightRecords");
+
+    const current = await requestResult(defectStore.get(id));
+    if (!current) {
+      failureReason = "他の画面で更新されました。再読み込みしてください。";
+      tx.abort();
+      try { await done; } catch (_) {}
+      showDefectMessage(failureReason, true);
+      return;
+    }
+
+    if (defectEditingRevision !== null && current.revision !== defectEditingRevision) {
+      failureReason = "他の画面で更新されました。再読み込みしてください。";
+      tx.abort();
+      try { await done; } catch (_) {}
+      showDefectMessage(failureReason, true);
+      return;
+    }
+
+    const nextFlightRecordId = selectedFlightRecordId || "";
+    const aircraftChanged = (current.aircraftId || "") !== selectedAircraftId;
+    const flightLinkChanged = (current.flightRecordId || "") !== nextFlightRecordId;
+
+    if (aircraftChanged || flightLinkChanged) {
+      const targetAircraft = await requestResult(aircraftStore.get(selectedAircraftId));
+      if (!targetAircraft) {
+        failureReason = "対象の機体が見つかりません。";
+        tx.abort();
+        try { await done; } catch (_) {}
+        showDefectMessage(failureReason, true);
+        return;
+      }
+
+      if (nextFlightRecordId) {
+        const linkedFlight = await requestResult(flightStore.get(nextFlightRecordId));
+        if (!linkedFlight || linkedFlight.aircraftId !== selectedAircraftId) {
+          failureReason = "関係する飛行記録は、この機体の飛行記録から選んでください。";
+          tx.abort();
+          try { await done; } catch (_) {}
+          showDefectMessage(failureReason, true);
+          return;
+        }
+      }
+    }
+
+    const noChanges =
+      (current.aircraftId || "") === selectedAircraftId &&
+      (current.date || "") === rawDate &&
+      (current.description ?? "") === trimmedDesc &&
+      (current.flightRecordId || "") === nextFlightRecordId;
+
+    if (noChanges) {
+      isNoChangeMsg = true;
+      failureReason = "変更箇所がありません。保存・履歴追加・更新日時の変更は行いません。";
+      tx.abort();
+      try { await done; } catch (_) {}
+      showDefectMessage(failureReason, false);
+      return;
+    }
+
+    const trimmedReason = rawReason.trim();
+    if (!trimmedReason) {
+      failureReason = "編集理由を入力してください。";
+      tx.abort();
+      try { await done; } catch (_) {}
+      showDefectMessage(failureReason, true);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const baseRevision = Number.isFinite(Number(current.revision)) ? Number(current.revision) : 1;
+    const beforeData = structuredClone(current);
+    const updatedDefect = {
+      ...current,
+      aircraftId: selectedAircraftId,
+      flightRecordId: nextFlightRecordId,
+      date: rawDate,
+      description: trimmedDesc,
+      revision: baseRevision + 1,
+      updatedAt: now
+    };
+
+    historyStore.add({
+      id: uuidV4(),
+      recordType: "defect",
+      recordId: current.id,
+      previousRevision: baseRevision,
+      beforeData,
+      editedAt: now,
+      editReason: trimmedReason
+    });
+    defectStore.put(updatedDefect);
+
+    await done;
+    await renderFlightDefectsSection(
+      defectContextFlightRecordId,
+      defectContextAircraftId,
+      defectPanelAllowRegister,
+      defectPanelReadOnly
+    );
+    hideDefectEditor();
+    showDefectMessage("不具合を保存しました。", false);
+  } catch (error) {
+    if (!error?.message) {
+      showDefectMessage("保存に失敗しました。", true);
+    } else if ($("flightDefectMessage")?.textContent === "") {
+      showDefectMessage("保存に失敗しました。", true);
+    }
+  } finally {
+    defectActionInProgress = false;
+    if ($("flightDefectSaveButton")) $("flightDefectSaveButton").disabled = false;
+    if ($("flightDefectRegisterButton")) {
+      $("flightDefectRegisterButton").disabled = defectPanelReadOnly || !defectPanelAllowRegister;
+    }
+  }
+}
+
 function syncReasonFields() {
   const editWrapper = $("editReasonField");
   if (editWrapper) editWrapper.hidden = !isCompletedCorrection;
@@ -162,6 +763,7 @@ function closeEditor() {
   isFlightDetailView = false;
   editStartedUpdatedAt = "";
   cancelStartedUpdatedAt = "";
+  resetDefectSection();
   syncDetailCancelInfo(null);
   setFlightFormFieldsDisabled(false);
   $("safetyDetailsFields").hidden = true;
@@ -1549,6 +2151,8 @@ async function beginView(record) {
     $("specialNotes").value = targetRecord.specialNotes ?? "";
     syncDetailCancelInfo(targetRecord);
     setFlightFormFieldsDisabled(true);
+    resetDefectSection();
+    await renderFlightDefectsSection(targetRecord.id, targetRecord.aircraftId || "", false, true);
     showEditor(true);
   } catch (error) {
     closeEditor();
@@ -1623,6 +2227,8 @@ async function beginEdit(record) {
     $("aircraftCondition").value = targetRecord.aircraftCondition ?? "";
     updateSafetyFields();
     $("specialNotes").value = targetRecord.specialNotes ?? "";
+    resetDefectSection();
+    await renderFlightDefectsSection(targetRecord.id, targetRecord.aircraftId || "", true, false);
     showEditor(true);
   } catch (error) {
     closeEditor();
@@ -1685,6 +2291,7 @@ async function beginCancel(record) {
     $("specialNotes").value = targetRecord.specialNotes ?? "";
     if ($("cancelReasonInput")) $("cancelReasonInput").value = "";
     setFlightFormFieldsDisabled(true);
+    resetDefectSection();
     showEditor(true);
   } catch (error) {
     closeEditor();
@@ -1826,6 +2433,7 @@ $("newFlightButton").addEventListener("click", async () => {
   isCompletedCorrection = false;
   isFlightCancellation = false;
   isFlightDetailView = false;
+  resetDefectSection();
   syncDetailCancelInfo(null);
   editStartedUpdatedAt = "";
   cancelStartedUpdatedAt = "";
@@ -1848,6 +2456,22 @@ $("takeoffButton").addEventListener("click", recordTakeoff);
 $("landingButton").addEventListener("click", recordLanding);
 $("completeFlightButton").addEventListener("click", completeFlight);
 $("executeCancelButton").addEventListener("click", executeFlightCancellation);
+
+if ($("flightDefectRegisterButton")) {
+  $("flightDefectRegisterButton").addEventListener("click", openDefectCreateForm);
+}
+if ($("flightDefectSaveButton")) {
+  $("flightDefectSaveButton").addEventListener("click", saveFlightDefect);
+}
+if ($("flightDefectCancelButton")) {
+  $("flightDefectCancelButton").addEventListener("click", hideDefectEditor);
+}
+if ($("flightDefectAircraftSelect")) {
+  $("flightDefectAircraftSelect").addEventListener("change", async event => {
+    if (defectFormMode !== "edit") return;
+    await populateDefectFlightSelect(event.target.value, "", "", "edit");
+  });
+}
 
 if ($("filterKeyword")) {
   $("filterKeyword").addEventListener("input", async event => {
