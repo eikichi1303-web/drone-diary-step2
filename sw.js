@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v26";
+const CACHE_NAME = "DER_STEP2_CACHE_v27";
 
 const FILES_TO_CACHE = [
   "./",
@@ -13,7 +13,10 @@ const FILES_TO_CACHE = [
   "./flights.js",
   "./flightTime.js",
   "./backup.js",
-  "./manifest.webmanifest"
+  "./manifest.webmanifest",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./apple-touch-icon.png"
 ];
 
 self.addEventListener("install", event => {
