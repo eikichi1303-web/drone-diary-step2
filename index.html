@@ -20,13 +20,11 @@
     <section class="notice">
       <strong>独立確認ページ</strong>
       <p>このページはホーム画面とは接続していません。直接アドレスを開いて機体管理を確認します。</p>
-      <p>
-        <a href="./pilots.html">操縦者管理の確認ページへ</a>
-        ｜
-        <a href="./flights.html">飛行記録の確認ページへ</a>
-        ｜
-        <a href="./backup.html">バックアップの確認ページへ</a>
-      </p>
+      <ul class="notice-links">
+        <li><a href="./pilots.html">操縦者管理の確認ページへ</a></li>
+        <li><a href="./flights.html">飛行記録の確認ページへ</a></li>
+        <li><a href="./backup.html">バックアップの確認ページへ</a></li>
+      </ul>
     </section>
 
     <section class="panel">
@@ -35,6 +33,7 @@
         <button id="newAircraftButton" class="primary">＋ 機体を登録</button>
       </div>
       <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+      <p id="pageMessage" class="form-message" role="alert"></p>
       <div id="aircraftList" class="list"></div>
       <p id="emptyMessage" class="empty" hidden>登録されている機体はありません。</p>
     </section>
