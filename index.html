@@ -154,6 +154,15 @@
           <label class="full-width">不具合の内容
             <textarea id="aircraftDefectDescInput" rows="3" maxlength="3000"></textarea>
           </label>
+          <label class="full-width">処置年月日
+            <input id="aircraftDefectActionDateInput" type="date">
+          </label>
+          <label class="full-width">処置内容
+            <textarea id="aircraftDefectActionDescInput" rows="2" maxlength="3000"></textarea>
+          </label>
+          <label class="full-width">確認者
+            <input id="aircraftDefectConfirmedByInput" type="text">
+          </label>
           <label class="full-width">関係する飛行記録
             <select id="aircraftDefectFlightSelect"></select>
           </label>
@@ -168,6 +177,98 @@
           </div>
         </div>
         <p id="aircraftDefectMessage" class="form-message" role="alert"></p>
+      </div>
+
+      <div id="aircraftInspectionsSection" class="conditional-box" hidden>
+        <div class="section-heading">
+          <h3>日常点検記録</h3>
+          <button type="button" id="aircraftInspectionRegisterButton" class="subtle">点検を登録</button>
+        </div>
+        <div id="aircraftInspectionList" class="defect-list"></div>
+        <p id="aircraftInspectionEmpty" class="muted" hidden>日常点検記録はありません。</p>
+
+        <div id="aircraftInspectionEditor" class="defect-editor" hidden>
+          <h4 id="aircraftInspectionTitle">日常点検の登録</h4>
+          <input type="hidden" id="aircraftInspectionId">
+          <div class="form-grid">
+            <label>使用する機体
+              <select id="aircraftInspectionAircraftSelect"></select>
+            </label>
+            <label>実施年月日
+              <input id="aircraftInspectionDateInput" type="date">
+            </label>
+            <label>実施場所
+              <input id="aircraftInspectionPlaceInput" type="text">
+            </label>
+            <label>実施者
+              <select id="aircraftInspectionPilotSelect"></select>
+            </label>
+          </div>
+          <div id="aircraftInspectionItems"></div>
+          <label class="full-width">特記事項
+            <textarea id="aircraftInspectionNotesInput" rows="3" maxlength="3000"></textarea>
+          </label>
+          <div id="aircraftInspectionReasonWrap" class="full-width" hidden>
+            <label>編集理由（必須）
+              <textarea id="aircraftInspectionReasonInput" rows="2" maxlength="1000"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" id="aircraftInspectionSaveButton" class="primary">保存する</button>
+            <button type="button" id="aircraftInspectionCancelButton" class="subtle">キャンセル</button>
+          </div>
+        </div>
+        <p id="aircraftInspectionMessage" class="form-message" role="alert"></p>
+      </div>
+
+      <div id="aircraftMaintenanceSection" class="conditional-box" hidden>
+        <div class="section-heading">
+          <h3>点検整備記録</h3>
+          <button type="button" id="aircraftMaintenanceRegisterButton" class="subtle">整備を登録</button>
+        </div>
+        <div id="aircraftMaintenanceList" class="defect-list"></div>
+        <p id="aircraftMaintenanceEmpty" class="muted" hidden>点検整備記録はありません。</p>
+
+        <div id="aircraftMaintenanceEditor" class="defect-editor" hidden>
+          <h4 id="aircraftMaintenanceTitle">点検整備の登録</h4>
+          <input type="hidden" id="aircraftMaintenanceId">
+          <div class="form-grid">
+            <label>使用する機体
+              <select id="aircraftMaintenanceAircraftSelect"></select>
+            </label>
+            <label>実施年月日
+              <input id="aircraftMaintenanceDateInput" type="date">
+            </label>
+            <label>実施場所
+              <input id="aircraftMaintenancePlaceInput" type="text">
+            </label>
+            <label>実施者
+              <input id="aircraftMaintenanceEngineerInput" type="text">
+            </label>
+          </div>
+          <label class="full-width">点検、修理、改造及び整備の内容
+            <textarea id="aircraftMaintenanceContentInput" rows="3" maxlength="3000"></textarea>
+          </label>
+          <label class="full-width">実施理由
+            <textarea id="aircraftMaintenanceReasonInput" rows="2" maxlength="1000"></textarea>
+          </label>
+          <label class="full-width">総飛行時間（実施時点）
+            <input id="aircraftMaintenanceTotalDisplay" type="text" readonly>
+          </label>
+          <label class="full-width">備考
+            <textarea id="aircraftMaintenanceRemarksInput" rows="2" maxlength="1000"></textarea>
+          </label>
+          <div id="aircraftMaintenanceEditReasonWrap" class="full-width" hidden>
+            <label>編集理由（必須）
+              <textarea id="aircraftMaintenanceEditReasonInput" rows="2" maxlength="1000"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" id="aircraftMaintenanceSaveButton" class="primary">保存する</button>
+            <button type="button" id="aircraftMaintenanceCancelButton" class="subtle">キャンセル</button>
+          </div>
+        </div>
+        <p id="aircraftMaintenanceMessage" class="form-message" role="alert"></p>
       </div>
     </section>
   </main>

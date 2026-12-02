@@ -75,3 +75,27 @@ export function calculateAircraftTotalFlightMinutes(aircraft, records) {
   return total;
 }
 
+function getTokyoDateString(isoOrDateValue) {
+  if (!isoOrDateValue) return "";
+  const date = new Date(isoOrDateValue);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const part = type => parts.find(item => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+export function calculateAircraftTotalFlightMinutesAsOf(aircraft, records, dateString) {
+  const filtered = records.filter(record => {
+    if (!isCountableCompletedFlight(record)) return false;
+    const takeoffDate = getTokyoDateString(record?.takeoffAt);
+    if (!takeoffDate) return false;
+    return takeoffDate <= dateString;
+  });
+  return calculateAircraftTotalFlightMinutes(aircraft, filtered);
+}
+

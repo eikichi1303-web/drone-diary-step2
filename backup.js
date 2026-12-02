@@ -1,17 +1,22 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
 
 const FORMAT_NAME = "DER_FLIGHT_LOG_STEP2";
-const FORMAT_VERSION = 2;
+const FORMAT_VERSION = 3;
+const SUPPORTED_VERSIONS = [2, 3];
 
 const STORES = [
   { key: "aircraft", label: "機体" },
   { key: "pilots", label: "操縦者" },
   { key: "flightRecords", label: "飛行記録" },
   { key: "defects", label: "不具合" },
+  { key: "inspections", label: "日常点検記録" },
+  { key: "maintenances", label: "点検整備記録" },
   { key: "editHistories", label: "編集履歴" }
 ];
 
 const STORE_KEYS = STORES.map(s => s.key);
+
+const V2_STORE_KEYS = ["aircraft", "pilots", "flightRecords", "defects", "editHistories"];
 
 const MSG_EXPORT_SUCCESS = "バックアップファイルを作成しました。";
 const MSG_EXPORT_ERROR = "バックアップファイルを作成できませんでした。";
@@ -175,6 +180,36 @@ const FIELD_SPECS = {
     flightRecordId: { type: "string" },
     date: { type: "dateString" },
     description: { type: "string" },
+    actionDate: { type: "string" },
+    actionDescription: { type: "string" },
+    confirmedBy: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  inspections: {
+    id: { type: "nonEmptyString" },
+    aircraftId: { type: "string" },
+    date: { type: "dateString" },
+    place: { type: "string" },
+    pilotId: { type: "string" },
+    inspectorName: { type: "string" },
+    results: { type: "object" },
+    notes: { type: "string" },
+    revision: { type: "number" },
+    createdAt: { type: "string" },
+    updatedAt: { type: "string" }
+  },
+  maintenances: {
+    id: { type: "nonEmptyString" },
+    aircraftId: { type: "string" },
+    date: { type: "dateString" },
+    totalFlightMinutes: { type: "number" },
+    content: { type: "string" },
+    reason: { type: "string" },
+    place: { type: "string" },
+    engineer: { type: "string" },
+    remarks: { type: "string" },
     revision: { type: "number" },
     createdAt: { type: "string" },
     updatedAt: { type: "string" }
@@ -190,11 +225,15 @@ const FIELD_SPECS = {
   }
 };
 
-function hasExactStoreKeys(obj) {
+function getExpectedStoreKeysForVersion(version) {
+  return version === 2 ? V2_STORE_KEYS : STORE_KEYS;
+}
+
+function hasExactStoreKeys(obj, expectedKeys = STORE_KEYS) {
   if (!isPlainObject(obj)) return false;
   const keys = Object.keys(obj);
-  if (keys.length !== STORE_KEYS.length) return false;
-  return STORE_KEYS.every(k => Object.prototype.hasOwnProperty.call(obj, k));
+  if (keys.length !== expectedKeys.length) return false;
+  return expectedKeys.every(k => Object.prototype.hasOwnProperty.call(obj, k));
 }
 
 function validateAndParseBackup(rawText, existingIdsByStore) {
@@ -207,13 +246,22 @@ function validateAndParseBackup(rawText, existingIdsByStore) {
 
   if (!isPlainObject(parsed)) return null;
   if (parsed.format !== FORMAT_NAME) return null;
-  if (parsed.version !== FORMAT_VERSION) return null;
-  if (!hasExactStoreKeys(parsed.counts)) return null;
-  if (!hasExactStoreKeys(parsed.data)) return null;
+  if (!SUPPORTED_VERSIONS.includes(parsed.version)) return null;
+
+  const expectedKeys = getExpectedStoreKeysForVersion(parsed.version);
+  if (!hasExactStoreKeys(parsed.counts, expectedKeys)) return null;
+  if (!hasExactStoreKeys(parsed.data, expectedKeys)) return null;
 
   const fileIdsByStore = {};
+  const normalizedData = {};
 
   for (const storeKey of STORE_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(parsed.data, storeKey)) {
+      normalizedData[storeKey] = [];
+      fileIdsByStore[storeKey] = new Set();
+      continue;
+    }
+
     const records = parsed.data[storeKey];
     const count = parsed.counts[storeKey];
     if (!Array.isArray(records)) return null;
@@ -237,6 +285,7 @@ function validateAndParseBackup(rawText, existingIdsByStore) {
     }
 
     fileIdsByStore[storeKey] = idSet;
+    normalizedData[storeKey] = records;
   }
 
   const aircraftAvailable = id =>
@@ -244,16 +293,25 @@ function validateAndParseBackup(rawText, existingIdsByStore) {
   const pilotAvailable = id =>
     existingIdsByStore.pilots.has(id) || fileIdsByStore.pilots.has(id);
 
-  for (const fr of parsed.data.flightRecords) {
+  for (const fr of normalizedData.flightRecords) {
     if (fr.aircraftId && !aircraftAvailable(fr.aircraftId)) return null;
     if (fr.pilotId && !pilotAvailable(fr.pilotId)) return null;
   }
 
-  for (const df of parsed.data.defects) {
+  for (const df of normalizedData.defects) {
     if (df.aircraftId && !aircraftAvailable(df.aircraftId)) return null;
   }
 
-  return parsed.data;
+  for (const ins of normalizedData.inspections) {
+    if (ins.aircraftId && !aircraftAvailable(ins.aircraftId)) return null;
+    if (ins.pilotId && !pilotAvailable(ins.pilotId)) return null;
+  }
+
+  for (const mt of normalizedData.maintenances) {
+    if (mt.aircraftId && !aircraftAvailable(mt.aircraftId)) return null;
+  }
+
+  return normalizedData;
 }
 
 async function fetchAllRecords(db) {
@@ -601,6 +659,23 @@ async function executeImport(confirmBtn) {
     if (!refInvalid) {
       for (const df of toAddByStore.defects) {
         if (df.aircraftId && !aircraftAvailable(df.aircraftId)) {
+          refInvalid = true;
+          break;
+        }
+      }
+    }
+    if (!refInvalid) {
+      for (const ins of toAddByStore.inspections) {
+        if ((ins.aircraftId && !aircraftAvailable(ins.aircraftId)) ||
+            (ins.pilotId && !pilotAvailable(ins.pilotId))) {
+          refInvalid = true;
+          break;
+        }
+      }
+    }
+    if (!refInvalid) {
+      for (const mt of toAddByStore.maintenances) {
+        if (mt.aircraftId && !aircraftAvailable(mt.aircraftId)) {
           refInvalid = true;
           break;
         }

@@ -4,7 +4,9 @@ const REQUIRED_STORES = [
   "editHistories",
   "pilots",
   "flightRecords",
-  "defects"
+  "defects",
+  "inspections",
+  "maintenances"
 ];
 
 function createMissingStores(db, transaction) {
@@ -68,6 +70,33 @@ function createMissingStores(db, transaction) {
 
     if (!store.indexNames.contains("flightRecordId")) {
       store.createIndex("flightRecordId", "flightRecordId", { unique: false });
+    }
+  }
+
+  if (!db.objectStoreNames.contains("inspections")) {
+    const store = db.createObjectStore("inspections", { keyPath: "id" });
+    store.createIndex("aircraftId", "aircraftId", { unique: false });
+    store.createIndex("pilotId", "pilotId", { unique: false });
+  } else {
+    const store = transaction.objectStore("inspections");
+
+    if (!store.indexNames.contains("aircraftId")) {
+      store.createIndex("aircraftId", "aircraftId", { unique: false });
+    }
+
+    if (!store.indexNames.contains("pilotId")) {
+      store.createIndex("pilotId", "pilotId", { unique: false });
+    }
+  }
+
+  if (!db.objectStoreNames.contains("maintenances")) {
+    const store = db.createObjectStore("maintenances", { keyPath: "id" });
+    store.createIndex("aircraftId", "aircraftId", { unique: false });
+  } else {
+    const store = transaction.objectStore("maintenances");
+
+    if (!store.indexNames.contains("aircraftId")) {
+      store.createIndex("aircraftId", "aircraftId", { unique: false });
     }
   }
 }
@@ -172,6 +201,25 @@ export async function openStep2Database() {
           !store.indexNames.contains("aircraftId") ||
           !store.indexNames.contains("flightRecordId")
         );
+      })()) ||
+
+    (db.objectStoreNames.contains("inspections") &&
+      (() => {
+        const store = db.transaction(["inspections"], "readonly")
+          .objectStore("inspections");
+
+        return (
+          !store.indexNames.contains("aircraftId") ||
+          !store.indexNames.contains("pilotId")
+        );
+      })()) ||
+
+    (db.objectStoreNames.contains("maintenances") &&
+      (() => {
+        const store = db.transaction(["maintenances"], "readonly")
+          .objectStore("maintenances");
+
+        return !store.indexNames.contains("aircraftId");
       })());
 
   if (missingStore || hasMissingIndex) {

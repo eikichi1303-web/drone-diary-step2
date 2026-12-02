@@ -317,7 +317,7 @@ function beginEdit(record) {
 }
 async function deletePilot(record) {
   const confirmed = window.confirm(
-    `「${record.name}」を削除します。\n飛行記録がない場合に限り削除できます。\n関連する編集履歴も同時に削除します。\nこの操作は元に戻せません。よろしいですか？`
+    `「${record.name}」を削除します。\n飛行記録・日常点検記録がない場合に限り削除できます。\n関連する編集履歴も同時に削除します。\nこの操作は元に戻せません。よろしいですか？`
   );
   if (!confirmed) return;
   try {
@@ -325,22 +325,27 @@ async function deletePilot(record) {
     if (!db.objectStoreNames.contains("flightRecords")) {
       throw new Error("飛行記録の保存領域が見つかりません。安全のため操縦者の削除を停止しました。");
     }
-    // 飛行記録の確認と操縦者・編集履歴の削除を同一トランザクションで行う。
+    // 飛行記録・日常点検記録の確認と操縦者・編集履歴の削除を同一トランザクションで行う。
     const tx = db.transaction(
-      ["pilots", "editHistories", "flightRecords"],
+      ["pilots", "editHistories", "flightRecords", "inspections"],
       "readwrite"
     );
     const done = transactionDone(tx);
     const pilotStore = tx.objectStore("pilots");
     const histories = tx.objectStore("editHistories");
     const flightRecords = tx.objectStore("flightRecords");
+    const inspections = tx.objectStore("inspections");
     const currentRequest = pilotStore.get(record.id);
     const flightCountRequest = flightRecords.index("pilotId").count(
       IDBKeyRange.only(record.id)
     );
-    const [current, flightCount] = await Promise.all([
+    const inspectionCountRequest = inspections.index("pilotId").count(
+      IDBKeyRange.only(record.id)
+    );
+    const [current, flightCount, inspectionCount] = await Promise.all([
         requestResult(currentRequest),
-        requestResult(flightCountRequest)
+        requestResult(flightCountRequest),
+        requestResult(inspectionCountRequest)
       ]);
     if (!current) {
       await done;
@@ -349,6 +354,10 @@ async function deletePilot(record) {
     if (flightCount > 0) {
       await done;
       throw new Error("この操縦者に紐づく飛行記録が存在するため、削除できません。");
+    }
+    if (inspectionCount > 0) {
+      await done;
+      throw new Error("この操縦者に紐づく日常点検記録が存在するため、削除できません。");
     }
     pilotStore.delete(record.id);
     const cursorRequest = histories.index("recordId").openCursor(
