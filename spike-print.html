@@ -40,7 +40,9 @@
 <div class="buttons">
   <button onclick="window.print()">1. 印刷する</button>
   <button onclick="document.title='JU1234_様式1_2026-12'; window.print();">2. タイトルを付けて印刷</button>
+  <button onclick="sharePdf()">3. PDFファイルを共有</button>
 </div>
+<p class="note screen-only" id="shareStatus">ボタン3の結果がここに出ます。</p>
 
 <div class="sheet">
   <h2>様式1相当：飛行記録の一覧（長い表のテスト・60行）</h2>
@@ -84,6 +86,52 @@
     bhtml += '<div class="avoid"><h3>' + (j + 1) + ". " + items[j] + '</h3>点検結果：正常　／　備考：特になし。このブロックがページの途中で割れずに、次のページへ送られるかを確認します。</div>';
   }
   blocks.innerHTML = bhtml;
+
+  function buildMinimalPdf() {
+    var content = "BT /F1 16 Tf 56 780 Td (DER FLIGHT LOG - PDF SHARE TEST) Tj ET "
+      + "1 0 0 1 0 0 cm 40 40 515 762 re S "
+      + "BT /F1 11 Tf 56 750 Td (If you can save this file, the JS-generated PDF route works.) Tj ET";
+    var objects = [];
+    objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    objects[2] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+    objects[3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>";
+    objects[4] = "<< /Length " + content.length + " >>\nstream\n" + content + "\nendstream";
+    objects[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    var pdf = "%PDF-1.4\n";
+    var offsets = [0];
+    for (var n = 1; n <= 5; n++) {
+      offsets[n] = pdf.length;
+      pdf += n + " 0 obj\n" + objects[n] + "\nendobj\n";
+    }
+    var xrefPos = pdf.length;
+    pdf += "xref\n0 6\n0000000000 65535 f \n";
+    for (var m = 1; m <= 5; m++) {
+      var off = ("0000000000" + offsets[m]).slice(-10);
+      pdf += off + " 00000 n \n";
+    }
+    pdf += "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF";
+    return pdf;
+  }
+
+  function sharePdf() {
+    var status = document.getElementById("shareStatus");
+    try {
+      var pdfText = buildMinimalPdf();
+      var blob = new Blob([pdfText], { type: "application/pdf" });
+      var file = new File([blob], "JU1234_様式1_2026-12.pdf", { type: "application/pdf" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).then(function () {
+          status.textContent = "ボタン3：共有シートが開きました（完了）";
+        }).catch(function (e) {
+          status.textContent = "ボタン3：共有はキャンセル/エラー（" + e.name + "）";
+        });
+      } else {
+        status.textContent = "ボタン3：この環境ではファイル共有に未対応です";
+      }
+    } catch (e) {
+      status.textContent = "ボタン3：例外（" + e.message + "）";
+    }
+  }
 </script>
 </body>
 </html>
