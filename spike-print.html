@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DER印刷スパイク_テストページ</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; margin: 16px; color: #222; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p.note { font-size: 13px; color: #555; line-height: 1.6; }
+  .buttons { margin: 16px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font-size: 16px; padding: 12px 18px; border: 1.5px solid #B08D57; background: #172B49; color: #fff; border-radius: 6px; }
+  .sheet { background: #fff; }
+  .sheet h2 { font-size: 15px; border-bottom: 2px solid #172B49; padding-bottom: 4px; margin: 24px 0 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  th, td { border: 1px solid #666; padding: 4px 5px; text-align: left; overflow-wrap: break-word; }
+  th { background: #e8edf4; }
+  .avoid { border: 1px solid #666; padding: 8px 10px; margin: 0 0 10px; font-size: 12px; }
+  .avoid h3 { margin: 0 0 6px; font-size: 13px; background: #e8edf4; padding: 4px 6px; }
+  @media print {
+    body { margin: 0; }
+    .buttons, .screen-only { display: none; }
+    @page { size: A4; margin: 12mm; }
+    .sheet { width: 186mm; margin: 0 auto; }
+    table { font-size: 10px; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; }
+    .avoid { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<h1>印刷スパイク（検証用ページ）</h1>
+<p class="note screen-only">
+  確認すること：(1) 長い表が複数ページで崩れないか（見出し行が各ページに繰り返されるか）。
+  (2) 印刷からPDF保存までの操作が何ステップか。(3) 保存されるPDFのファイル名。
+  ボタン1はそのまま印刷、ボタン2は印刷直前にタイトル（ファイル名のもと）を「JU1234_様式1_2026-12」に変えてから印刷します。
+</p>
+<div class="buttons">
+  <button onclick="window.print()">1. 印刷する</button>
+  <button onclick="document.title='JU1234_様式1_2026-12'; window.print();">2. タイトルを付けて印刷</button>
+</div>
+
+<div class="sheet">
+  <h2>様式1相当：飛行記録の一覧（長い表のテスト・60行）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:11%">飛行年月日</th>
+        <th style="width:9%">離陸時刻</th>
+        <th style="width:9%">着陸時刻</th>
+        <th style="width:9%">飛行時間</th>
+        <th style="width:14%">飛行場所</th>
+        <th style="width:12%">操縦者</th>
+        <th>備考（長い文章の折り返しテストを含む）</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <h2>様式2相当：点検項目ブロック（途中で割れないことのテスト・9ブロック）</h2>
+  <div id="blocks"></div>
+</div>
+
+<script>
+  var places = ["浜松市北区テスト飛行場", "静岡県内テストエリア", "河川敷テストフィールド"];
+  var pilots = ["テスト操縦者A", "テスト操縦者B"];
+  var tbody = document.getElementById("rows");
+  var html = "";
+  for (var i = 1; i <= 60; i++) {
+    var day = ((i - 1) % 28) + 1;
+    var note = i % 7 === 0
+      ? "これは長い備考の折り返しテストです。飛行前の点検で異常はなく、飛行中も通信・電源ともに安定していました。着陸後に機体を確認し、プロペラの損傷がないことを確認しました。"
+      : "異常なし";
+    html += "<tr><td>2026/11/" + day + "</td><td>09:0" + (i % 10) + "</td><td>09:2" + (i % 10) + "</td><td>20分</td><td>" + places[i % 3] + "</td><td>" + pilots[i % 2] + "</td><td>" + note + "</td></tr>";
+  }
+  tbody.innerHTML = html;
+
+  var items = ["機体全般（機器の取り付け状態）", "プロペラ（外観・損傷・ゆがみ）", "フレーム（外観・損傷・ゆがみ）", "通信系統（機体と操縦装置の通信品質）", "推進系統（モーターの健全性）", "電源系統（機体及び操縦装置の電源）", "自動制御系統（飛行制御装置）", "操縦装置（外観・スティック・スイッチ）", "バッテリー（充電状況・残量表示）"];
+  var blocks = document.getElementById("blocks");
+  var bhtml = "";
+  for (var j = 0; j < items.length; j++) {
+    bhtml += '<div class="avoid"><h3>' + (j + 1) + ". " + items[j] + '</h3>点検結果：正常　／　備考：特になし。このブロックがページの途中で割れずに、次のページへ送られるかを確認します。</div>';
+  }
+  blocks.innerHTML = bhtml;
+</script>
+</body>
+</html>
