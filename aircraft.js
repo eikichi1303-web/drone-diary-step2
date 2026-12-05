@@ -712,6 +712,15 @@ async function saveAircraftDefect() {
     defectActionInProgress = false;
     if ($("aircraftDefectSaveButton")) $("aircraftDefectSaveButton").disabled = false;
     if ($("aircraftDefectRegisterButton")) $("aircraftDefectRegisterButton").disabled = false;
+    // 持ち越し修正1（点検と同じ型）：保存の途中で再描画された一覧の
+    // 行ボタンが無効のまま残らないよう、フラグが戻った状態で描き直す。
+    if (defectContextHasRecord) {
+      try {
+        await renderAircraftDefectsSection(defectContextAircraftId);
+      } catch (_) {
+        // 一覧の描き直しに失敗しても保存結果の表示は妨げない。
+      }
+    }
   }
 }
 function hideInspectionEditor() {
@@ -1250,6 +1259,16 @@ async function saveAircraftInspection() {
     inspectionActionInProgress = false;
     if ($("aircraftInspectionSaveButton")) $("aircraftInspectionSaveButton").disabled = false;
     if ($("aircraftInspectionRegisterButton")) $("aircraftInspectionRegisterButton").disabled = false;
+    // 持ち越し修正1：保存の途中で再描画された一覧の行ボタン（編集・
+    // PDF出力）は、描画時点のフラグで無効になったまま残るため、
+    // フラグが戻った状態でもう一度描き直して有効状態に戻す。
+    if (defectContextHasRecord) {
+      try {
+        await renderAircraftInspectionsSection(defectContextAircraftId);
+      } catch (_) {
+        // 一覧の描き直しに失敗しても保存結果の表示は妨げない。
+      }
+    }
   }
 }
 function hideMaintenanceEditor() {
@@ -1753,18 +1772,31 @@ async function saveAircraftMaintenance() {
     maintenanceActionInProgress = false;
     if ($("aircraftMaintenanceSaveButton")) $("aircraftMaintenanceSaveButton").disabled = false;
     if ($("aircraftMaintenanceRegisterButton")) $("aircraftMaintenanceRegisterButton").disabled = false;
+    // 持ち越し修正1（点検と同じ型）：保存の途中で再描画された一覧の
+    // 行ボタンが無効のまま残らないよう、フラグが戻った状態で描き直す。
+    if (defectContextHasRecord) {
+      try {
+        await renderAircraftMaintenancesSection(defectContextAircraftId);
+      } catch (_) {
+        // 一覧の描き直しに失敗しても保存結果の表示は妨げない。
+      }
+    }
   }
 }
 function showEditor(editing = false) {
   $("editorPanel").hidden = false;
   $("editorTitle").textContent = editing ? "機体を編集" : "機体を登録";
   $("editReasonWrap").hidden = !editing;
+  // 様式PDF出力ボタン（W-03）は編集時のみ出す
+  // （編集理由の出し分けと同じタイミング）。
+  if ($("aircraftPdfExportButton")) $("aircraftPdfExportButton").hidden = !editing;
   clearMessage();
   $("editorPanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function closeEditor() {
   $("aircraftForm").reset();
   $("aircraftId").value = "";
+  if ($("aircraftPdfExportButton")) $("aircraftPdfExportButton").hidden = true;
   editStartedUpdatedAt = "";
   $("totalHours").value = "0";
   $("totalMinutes").value = "0";
@@ -2187,18 +2219,32 @@ async function deleteAircraft(record) {
   }
 }
 // 欠字導線の受け口：pdf.html の欠字提示からのリンク
-// （?editInspection=<点検ID> / ?editAircraft=<機体ID>）で、対象の編集画面を開く。
+// （?editInspection=<点検ID> / ?editMaintenance=<整備ID> /
+// ?editAircraft=<機体ID>）で、対象の編集画面を開く。
 // クエリが無い通常の開き方には影響させない。対象が無ければ通常表示のままにする。
 async function handleEditQuery() {
   const params = new URLSearchParams(location.search);
   const editInspectionId = params.get("editInspection");
+  const editMaintenanceId = params.get("editMaintenance");
   const editAircraftId = params.get("editAircraft");
-  if (!editInspectionId && !editAircraftId) return;
+  if (!editInspectionId && !editMaintenanceId && !editAircraftId) return;
   // 編集画面を開いた（または対象が無かった）後はクエリを取り除く。
   // 編集の途中で再読み込みしても、編集画面が開き直さないようにするため。
   const clearEditQuery = () => history.replaceState(null, "", location.pathname);
   try {
-    if (editInspectionId) {
+    if (editMaintenanceId) {
+      const tx = db.transaction(["maintenances"], "readonly");
+      const maintenance = await requestResult(tx.objectStore("maintenances").get(editMaintenanceId));
+      await transactionDone(tx);
+      if (!maintenance) { clearEditQuery(); return; }
+      const aircraftTx = db.transaction(["aircraft"], "readonly");
+      const aircraft = await requestResult(aircraftTx.objectStore("aircraft").get(maintenance.aircraftId));
+      await transactionDone(aircraftTx);
+      if (!aircraft) { clearEditQuery(); return; }
+      await beginEdit(aircraft);
+      await openMaintenanceEditForm(maintenance);
+      clearEditQuery();
+    } else if (editInspectionId) {
       const tx = db.transaction(["inspections"], "readonly");
       const inspection = await requestResult(tx.objectStore("inspections").get(editInspectionId));
       await transactionDone(tx);
@@ -2250,6 +2296,14 @@ $("newAircraftButton").addEventListener("click", () => {
   });
 $("closeEditorButton").addEventListener("click", closeEditor);
 $("cancelEditButton").addEventListener("click", closeEditor);
+if ($("aircraftPdfExportButton")) {
+  $("aircraftPdfExportButton").addEventListener("click", () => {
+    // 編集中の機体を選んだ状態で様式3の出力画面へ入る（W-03）。
+    const aircraftId = $("aircraftId").value;
+    if (!aircraftId) return;
+    location.href = `./pdf.html?form=3&aircraft=${encodeURIComponent(aircraftId)}`;
+  });
+}
 $("hasAircraftCertification").addEventListener("change", updateCertificationFields);
 $("aircraftForm").addEventListener("submit", saveAircraft);
 if ($("aircraftDefectRegisterButton")) {

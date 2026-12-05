@@ -1,7 +1,8 @@
 // 様式PDF出力の共通基盤（DOMなしのコアモジュール）。
-// 工程15 様式PDF仕様 v1.0（12044）＋追補に基づく。第1弾は様式2のみ。
+// 工程15 様式PDF仕様 v1.0（12044）＋追補に基づく。第1弾は様式2、
+// 第2弾で様式3（単体＋一括）を追加した。
 // 記録データへの書き込みは一切しない（読み取り専用）。
-import { requestResult } from "./db.js";
+import { requestResult, transactionDone } from "./db.js";
 import { findMissingGlyphs } from "./pdf-glyphs.js";
 
 export const PDF_FONT_FAMILY = "DERSubset";
@@ -136,6 +137,88 @@ export async function collectForm2Data(db, inspectionId) {
 }
 
 // ---------------------------------------------------------------------------
+// 様式3（点検整備記録）のデータ収集
+// ---------------------------------------------------------------------------
+
+// 期間の絞り込み：date の文字列比較で startDate <= date <= endDate
+// （両端含む）。空欄側は無制限。開始日 > 終了日（逆転期間）は範囲が
+// 空になるため、結果として0件になる（専用の扱いはしない）。
+function filterMaintenancesByPeriod(records, period) {
+  const startDate = String(period?.startDate ?? "");
+  const endDate = String(period?.endDate ?? "");
+  return records.filter(record => {
+    const date = String(record.date ?? "");
+    if (startDate && date < startDate) return false;
+    if (endDate && date > endDate) return false;
+    return true;
+  });
+}
+
+// 様式3の並び順：実施年月日の昇順。同日内は createdAt 昇順、
+// それも同点なら id 昇順で決定的にする（仕様 4-2）。
+function compareMaintenancesAsc(a, b) {
+  const dateCmp = String(a.date ?? "").localeCompare(String(b.date ?? ""));
+  if (dateCmp !== 0) return dateCmp;
+  const aMs = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+  const bMs = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return aMs - bMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  return String(a.id ?? "").localeCompare(String(b.id ?? ""));
+}
+
+// 1機体分の様式3データを集める。機体が無ければ
+// { ok: false, reason: "not-found" }。記録は0件でもよい
+// （0件で止める判断は呼び出し側）。
+// 総飛行時間は maintenances.totalFlightMinutes の保存値をそのまま使い、
+// ここでは再計算しない（仕様 4-2）。
+export async function collectForm3Data(db, aircraftId, period = {}) {
+  const tx = db.transaction(["aircraft", "maintenances"], "readonly");
+  const aircraft = await requestResult(
+    tx.objectStore("aircraft").get(aircraftId)
+  );
+  if (!aircraft) {
+    return { ok: false, reason: "not-found" };
+  }
+  const all = await requestResult(
+    tx.objectStore("maintenances").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+  );
+  await transactionDone(tx);
+  const records = filterMaintenancesByPeriod(all, period);
+  records.sort(compareMaintenancesAsc);
+  return { ok: true, aircraft, records };
+}
+
+// 一括出力用：全機体について同じ収集を行い、記録のある機体だけを
+// groups に入れる。groups の並びは機体画面と同じ名前順。
+// skippedCount は期間内に記録が無く省かれた機体の数、
+// totalRecords は全機体分の対象記録の合計。
+export async function collectBulkForm3Data(db, period = {}) {
+  const tx = db.transaction(["aircraft", "maintenances"], "readonly");
+  const aircraftList = await requestResult(tx.objectStore("aircraft").getAll());
+  const allMaintenances = await requestResult(tx.objectStore("maintenances").getAll());
+  await transactionDone(tx);
+  aircraftList.sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "ja"));
+  const byAircraft = new Map();
+  for (const record of allMaintenances) {
+    const list = byAircraft.get(record.aircraftId);
+    if (list) list.push(record);
+    else byAircraft.set(record.aircraftId, [record]);
+  }
+  const groups = [];
+  let totalRecords = 0;
+  for (const aircraft of aircraftList) {
+    const records = filterMaintenancesByPeriod(byAircraft.get(aircraft.id) ?? [], period);
+    records.sort(compareMaintenancesAsc);
+    if (records.length === 0) continue;
+    groups.push({ aircraft, records });
+    totalRecords += records.length;
+  }
+  return { groups, skippedCount: aircraftList.length - groups.length, totalRecords };
+}
+
+// ---------------------------------------------------------------------------
 // 表示用ユーティリティ
 // ---------------------------------------------------------------------------
 
@@ -146,6 +229,26 @@ export function formatDateJP(isoDate) {
   const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
   if (!match) return text;
   return `${Number(match[1])}年${Number(match[2])}月${Number(match[3])}日`;
+}
+
+// "YYYY-MM-DD" → "YYYY/M/D"（様式3の文書内の日付表記。仕様 3節の
+// 「様式内でどちらかに統一」に従い、様式3は列幅の都合でこちらを使う）。
+export function formatDateSlash(isoDate) {
+  const text = String(isoDate ?? "");
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
+  if (!match) return text;
+  return `${Number(match[1])}/${Number(match[2])}/${Number(match[3])}`;
+}
+
+// 総飛行時間の表示（アプリの表示ルールと同じ「X時間Y分」）。
+// 125→「2時間5分」、60→「1時間0分」、0→「0時間0分」。
+// 欠損値（undefined・null・NaN）は「0時間0分」と誤表示せず空欄にする
+// （保存値が無い記録を、飛行時間ゼロと取り違えないため）。
+export function formatFlightMinutes(minutes) {
+  if (minutes === undefined || minutes === null) return "";
+  const value = Number(minutes);
+  if (Number.isNaN(value)) return "";
+  return `${Math.floor(value / 60)}時間${value % 60}分`;
 }
 
 // 出力日時（JST）を "YYYY/M/D HH:MM" 形式にする。
@@ -180,6 +283,28 @@ export function buildPdfFileName({ registrationLabel, formName, target }) {
   const sanitize = value =>
     String(value ?? "").replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, "_");
   return `${sanitize(registrationLabel)}_${sanitize(formName)}_${sanitize(target)}.pdf`;
+}
+
+// ファイル名の対象期間（仕様 5節）：両方空欄なら「全期間」。
+// それ以外は "YYYY-MM_YYYY-MM" とし、指定の無い側は出力対象の
+// 最古／最新の記録の月で埋める（＝実際に出力される範囲を名前にする。
+// 仕様に片側指定の規則が無いための判断。指示書の確定事項4）。
+export function buildPeriodTarget(period, records) {
+  const startDate = String(period?.startDate ?? "");
+  const endDate = String(period?.endDate ?? "");
+  if (!startDate && !endDate) return "全期間";
+  const monthOf = isoDate => String(isoDate ?? "").slice(0, 7);
+  let startMonth = startDate ? monthOf(startDate) : "";
+  let endMonth = endDate ? monthOf(endDate) : "";
+  if (!startMonth || !endMonth) {
+    const dates = (records ?? [])
+      .map(record => String(record.date ?? ""))
+      .filter(Boolean)
+      .sort();
+    if (!startMonth) startMonth = dates.length ? monthOf(dates[0]) : endMonth;
+    if (!endMonth) endMonth = dates.length ? monthOf(dates[dates.length - 1]) : startMonth;
+  }
+  return `${startMonth}_${endMonth}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -248,20 +373,85 @@ export function checkGlyphsForForm2(data) {
 
   return entries;
 }
+
+// 様式3の欄名（仕様 4-2 の7列）。
+const FORM3_COLUMN_LABELS = ["実施年月日", "総飛行時間", "内容", "実施理由", "実施場所", "実施者", "備考"];
+
+// 総飛行時間の定義の※脚注（仕様 4-2 の定義の転記。最終照合は工程16）。
+const FORM3_FOOTNOTE =
+  "※ 総飛行時間は、未認証機については実施時点の総飛行時間、認証機については前回の機体認証に伴う点検整備以降の総飛行時間をいいます。";
+
+// 様式3（単体は1要素の配列として渡す）全体の欠字を
+// [{ recordLabel, fieldLabel, char, linkKind, recordId, aircraftId }] で返す。
+// linkKind は "maintenance"（整備記録側）／"aircraft"（機体ヘッダ側）。
+// 重複排除キーは recordLabel＋fieldLabel＋char＋recordId＋aircraftId。
+// recordLabel は日付だけから作られるため、別機体・別記録で同じ日付・
+// 同じ欄・同じ字の欠字が衝突しうる。一括で潰れてしまわないよう、
+// ID もキーに含める（様式2のキーは従来どおり変更しない）。
+export function checkGlyphsForForm3Groups(groups) {
+  const entries = [];
+  const seen = new Set();
+
+  const scan = (text, entryRecordLabel, fieldLabel, linkKind, recordId, aircraftId) => {
+    for (const char of findMissingGlyphs(text)) {
+      const key = `${entryRecordLabel}|${fieldLabel}|${char}|${recordId ?? ""}|${aircraftId ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ recordLabel: entryRecordLabel, fieldLabel, char, linkKind, recordId, aircraftId });
+    }
+  };
+
+  // 固定文字列（タイトル・列見出し・脚注・〆）は文書全体で一度だけ走査し、
+  // 先頭グループの先頭記録に帰属させる（生成は対象記録が1件以上ある
+  // 状態でのみ欠字検査まで進むため、その前提でよい）。
+  const firstGroup = groups?.[0];
+  const firstRecord = firstGroup?.records?.[0];
+  if (firstRecord) {
+    const firstLabel = `点検整備記録（${formatDateJP(firstRecord.date)}）`;
+    const firstAircraftId = firstGroup.aircraft.id;
+    scan("点検整備記録（様式3）", firstLabel, "タイトル", "maintenance", firstRecord.id, firstAircraftId);
+    scan("様式3 点検整備記録", firstLabel, "タイトル", "maintenance", firstRecord.id, firstAircraftId);
+    for (const label of FORM3_COLUMN_LABELS) {
+      scan(label, firstLabel, label, "maintenance", firstRecord.id, firstAircraftId);
+    }
+    scan(FORM3_FOOTNOTE, firstLabel, "脚注", "maintenance", firstRecord.id, firstAircraftId);
+    scan("〆", firstLabel, "〆", "maintenance", firstRecord.id, firstAircraftId);
+  }
+
+  for (const group of groups ?? []) {
+    const { aircraft, records } = group;
+    const aircraftLabel = "機体";
+    // 機体ヘッダ（ラベルと値）
+    for (const field of AIRCRAFT_HEADER_FIELDS) {
+      scan(field.label, aircraftLabel, field.label, "aircraft", "", aircraft.id);
+      scan(aircraft[field.key], aircraftLabel, field.label, "aircraft", "", aircraft.id);
+    }
+    // 2ページ目以降のヘッダ・一括の繰り返し見出し行・ファイル名に使う表示名
+    scan(resolveRegistrationLabel(aircraft), aircraftLabel, "登録記号", "aircraft", "", aircraft.id);
+
+    for (const record of records ?? []) {
+      const recordLabel = `点検整備記録（${formatDateJP(record.date)}）`;
+      scan(formatDateSlash(record.date), recordLabel, "実施年月日", "maintenance", record.id, aircraft.id);
+      // 総飛行時間は表示文字列（「X時間Y分」）も走査対象に含める。
+      scan(formatFlightMinutes(record.totalFlightMinutes), recordLabel, "総飛行時間", "maintenance", record.id, aircraft.id);
+      scan(record.content, recordLabel, "内容", "maintenance", record.id, aircraft.id);
+      scan(record.reason, recordLabel, "実施理由", "maintenance", record.id, aircraft.id);
+      scan(record.place, recordLabel, "実施場所", "maintenance", record.id, aircraft.id);
+      scan(record.engineer, recordLabel, "実施者", "maintenance", record.id, aircraft.id);
+      scan(record.remarks, recordLabel, "備考", "maintenance", record.id, aircraft.id);
+    }
+  }
+
+  return entries;
+}
 // ---------------------------------------------------------------------------
-// 様式2 docDefinition
+// docDefinition の共通部品（様式2・3で共有）
 // ---------------------------------------------------------------------------
 
-export function buildForm2DocDefinition(data, options = {}) {
-  const { inspection, aircraft } = data;
-  const orientation = options.orientation === "landscape" ? "landscape" : "portrait";
-  const replaced = new Set(options.replacedChars ?? []);
-  const generatedAt = options.generatedAt instanceof Date ? options.generatedAt : new Date();
-  const generatedAtText = formatGeneratedAt(generatedAt);
-  const registrationLabel = resolveRegistrationLabel(aircraft);
-
-  // 置換対象の文字を〓に置き換えた文字列を返す。
-  const tx = value => {
+// 置換対象の文字を〓に置き換えた文字列を返す変換器。
+function createTextReplacer(replacedChars) {
+  const replaced = new Set(replacedChars ?? []);
+  return value => {
     const text = String(value ?? "");
     if (replaced.size === 0) return text;
     let out = "";
@@ -270,6 +460,90 @@ export function buildForm2DocDefinition(data, options = {}) {
     }
     return out;
   };
+}
+
+// 機体ヘッダ表（8項目、4列×4行。初ページのみに出す）。
+function buildAircraftHeaderTable(aircraft, tx) {
+  const labelCell = text => ({
+    text: tx(text),
+    fillColor: HEADER_FILL,
+    bold: true,
+    fontSize: 9
+  });
+  const valueCell = text => ({ text: tx(text), fontSize: 9 });
+  const body = [];
+  for (let i = 0; i < AIRCRAFT_HEADER_FIELDS.length; i += 2) {
+    const first = AIRCRAFT_HEADER_FIELDS[i];
+    const second = AIRCRAFT_HEADER_FIELDS[i + 1];
+    body.push([
+      labelCell(first.label),
+      valueCell(aircraft[first.key]),
+      labelCell(second.label),
+      valueCell(aircraft[second.key])
+    ]);
+  }
+  return {
+    table: {
+      widths: [76, "*", 76, "*"],
+      body
+    },
+    margin: [0, 0, 0, 10]
+  };
+}
+
+// 2ページ目以降の1行ヘッダ（「様式名＋登録記号」）。
+function buildRunningHeader(formTitle, registrationLabel, tx) {
+  return currentPage => {
+    if (currentPage <= 1) return null;
+    return {
+      text: tx(`${formTitle}｜${registrationLabel}`),
+      fontSize: 8,
+      color: MUTED,
+      margin: [34, 20, 34, 0]
+    };
+  };
+}
+
+// フッタ（全ページ：ページ番号「n / N」と出力日時）。
+// 一括（1文書方式）では文書全体の通し番号になる。
+function buildFooter(generatedAtText) {
+  return (currentPage, pageCount) => ({
+    columns: [
+      { text: `${currentPage} / ${pageCount}`, fontSize: 8, color: MUTED },
+      { text: generatedAtText, fontSize: 8, color: MUTED, alignment: "right" }
+    ],
+    margin: [34, 12, 34, 0]
+  });
+}
+
+const PDF_DEFAULT_STYLE = {
+  font: PDF_FONT_FAMILY,
+  fontSize: 9.5,
+  lineHeight: 1.35,
+  color: "#202a38"
+};
+
+const PDF_PAGE_MARGINS = [34, 44, 34, 40];
+
+function resolveOrientation(options) {
+  return options?.orientation === "landscape" ? "landscape" : "portrait";
+}
+
+function resolveGeneratedAtText(options) {
+  const generatedAt = options?.generatedAt instanceof Date ? options.generatedAt : new Date();
+  return formatGeneratedAt(generatedAt);
+}
+
+// ---------------------------------------------------------------------------
+// 様式2 docDefinition
+// ---------------------------------------------------------------------------
+
+export function buildForm2DocDefinition(data, options = {}) {
+  const { inspection, aircraft } = data;
+  const orientation = resolveOrientation(options);
+  const tx = createTextReplacer(options.replacedChars);
+  const generatedAtText = resolveGeneratedAtText(options);
+  const registrationLabel = resolveRegistrationLabel(aircraft);
 
   const labelCell = text => ({
     text: tx(text),
@@ -278,19 +552,6 @@ export function buildForm2DocDefinition(data, options = {}) {
     fontSize: 9
   });
   const valueCell = text => ({ text: tx(text), fontSize: 9 });
-
-  // 機体ヘッダ（4列×4行）
-  const headerBody = [];
-  for (let i = 0; i < AIRCRAFT_HEADER_FIELDS.length; i += 2) {
-    const first = AIRCRAFT_HEADER_FIELDS[i];
-    const second = AIRCRAFT_HEADER_FIELDS[i + 1];
-    headerBody.push([
-      labelCell(first.label),
-      valueCell(aircraft[first.key]),
-      labelCell(second.label),
-      valueCell(aircraft[second.key])
-    ]);
-  }
 
   // 点検項目の表
   const results = inspection.results ?? {};
@@ -314,29 +575,10 @@ export function buildForm2DocDefinition(data, options = {}) {
   return {
     pageSize: "A4",
     pageOrientation: orientation,
-    pageMargins: [34, 44, 34, 40],
-    defaultStyle: {
-      font: PDF_FONT_FAMILY,
-      fontSize: 9.5,
-      lineHeight: 1.35,
-      color: "#202a38"
-    },
-    header: currentPage => {
-      if (currentPage <= 1) return null;
-      return {
-        text: tx(`様式2 日常点検記録｜${registrationLabel}`),
-        fontSize: 8,
-        color: MUTED,
-        margin: [34, 20, 34, 0]
-      };
-    },
-    footer: (currentPage, pageCount) => ({
-      columns: [
-        { text: `${currentPage} / ${pageCount}`, fontSize: 8, color: MUTED },
-        { text: generatedAtText, fontSize: 8, color: MUTED, alignment: "right" }
-      ],
-      margin: [34, 12, 34, 0]
-    }),
+    pageMargins: PDF_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    header: buildRunningHeader("様式2 日常点検記録", registrationLabel, tx),
+    footer: buildFooter(generatedAtText),
     content: [
       {
         table: {
@@ -364,13 +606,7 @@ export function buildForm2DocDefinition(data, options = {}) {
         layout: "noBorders",
         margin: [0, 0, 0, 10]
       },
-      {
-        table: {
-          widths: [76, "*", 76, "*"],
-          body: headerBody
-        },
-        margin: [0, 0, 0, 10]
-      },
+      buildAircraftHeaderTable(aircraft, tx),
       {
         table: {
           widths: [76, "*"],
@@ -403,5 +639,153 @@ export function buildForm2DocDefinition(data, options = {}) {
         }
       }
     ]
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 様式3 docDefinition（単体＋一括）
+// ---------------------------------------------------------------------------
+
+// 様式3の列幅（合計は本文幅 527pt に収める。指示書の初期値）。
+const FORM3_WIDTHS = [54, 56, "*", 74, 56, 56, 74];
+
+function buildForm3TitleNode(tx, pageBreakBefore) {
+  const node = {
+    text: tx("点検整備記録（様式3）"),
+    fontSize: 14,
+    bold: true,
+    color: NAVY,
+    margin: [0, 0, 0, 10]
+  };
+  if (pageBreakBefore) node.pageBreak = "before";
+  return node;
+}
+
+function buildForm3FootnoteNode(tx) {
+  return { text: tx(FORM3_FOOTNOTE), fontSize: 8, color: MUTED };
+}
+
+// 整備記録の表。groupLabel がある場合（一括）は、繰り返し見出しの
+// 1行目に「様式3 点検整備記録｜{登録記号}」の束ね行を置く
+// （headerRows: 2。計画 7-5 (c)）。
+// 最後に〆行（空行＋「〆」の行）を付ける（仕様 4-2）。
+// options.footnoteRow（一括のみ）：※脚注を表の最終行として入れる。
+// 脚注を独立ノードで後に置くと、表がページ末尾で終わった場合に
+// 脚注だけが次のページに送られ、機体の見出しの無いページになり
+// うる。表の行にすれば、改ページ時は繰り返し見出しと一緒に
+// 移動するため、脚注が単独ページに取り残されない。脚注行は
+// 罫線を持たない（セルの border で全辺を消し、直前の〆行の
+// 下辺も消して、表の外の注記として見せる）。
+function buildForm3RecordsTable(records, tx, groupLabel, options = {}) {
+  const footnoteRow = options.footnoteRow === true;
+  const body = [];
+  let headerRows = 1;
+  if (groupLabel) {
+    body.push([
+      { text: tx(groupLabel), colSpan: 7, bold: true, fillColor: HEADER_FILL, fontSize: 9 },
+      {}, {}, {}, {}, {}, {}
+    ]);
+    headerRows = 2;
+  }
+  body.push(FORM3_COLUMN_LABELS.map(label => ({
+    text: label, bold: true, fillColor: HEADER_FILL, fontSize: 8.5
+  })));
+  for (const record of records) {
+    body.push([
+      { text: tx(formatDateSlash(record.date)), fontSize: 9 },
+      // 総飛行時間は保存値をそのまま表示する（再計算しない）。
+      { text: tx(formatFlightMinutes(record.totalFlightMinutes)), fontSize: 9 },
+      { text: tx(record.content), fontSize: 9 },
+      { text: tx(record.reason), fontSize: 9 },
+      { text: tx(record.place), fontSize: 9 },
+      { text: tx(record.engineer), fontSize: 9 },
+      { text: tx(record.remarks), fontSize: 9 }
+    ]);
+  }
+  const emptyRow = FORM3_COLUMN_LABELS.map(() => ({ text: "", fontSize: 9 }));
+  body.push(emptyRow);
+  const shimeCells = [
+    { text: tx("〆"), fontSize: 9 },
+    ...FORM3_COLUMN_LABELS.slice(1).map(() => ({ text: "", fontSize: 9 }))
+  ];
+  if (footnoteRow) {
+    // 〆行の下辺を消す（脚注行の上辺と共有される罫線のため）。
+    for (const cell of shimeCells) {
+      cell.border = [true, true, true, false];
+    }
+  }
+  body.push(shimeCells);
+  if (footnoteRow) {
+    body.push([
+      {
+        text: tx(FORM3_FOOTNOTE), colSpan: 7, fontSize: 8, color: MUTED,
+        border: [false, false, false, false]
+      },
+      {}, {}, {}, {}, {}, {}
+    ]);
+  }
+  return {
+    table: {
+      widths: FORM3_WIDTHS,
+      headerRows,
+      dontBreakRows: true,
+      body
+    },
+    margin: [0, 0, 0, 6]
+  };
+}
+
+export function buildForm3DocDefinition(data, options = {}) {
+  const { aircraft, records } = data;
+  const orientation = resolveOrientation(options);
+  const tx = createTextReplacer(options.replacedChars);
+  const generatedAtText = resolveGeneratedAtText(options);
+  const registrationLabel = resolveRegistrationLabel(aircraft);
+
+  return {
+    pageSize: "A4",
+    pageOrientation: orientation,
+    pageMargins: PDF_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    header: buildRunningHeader("様式3 点検整備記録", registrationLabel, tx),
+    footer: buildFooter(generatedAtText),
+    content: [
+      buildForm3TitleNode(tx, false),
+      buildAircraftHeaderTable(aircraft, tx),
+      buildForm3RecordsTable(records, tx, null),
+      buildForm3FootnoteNode(tx)
+    ]
+  };
+}
+
+// 一括（方式(c)：全機体分を1つの docDefinition にまとめる）。
+// ページ余白の header は使わない（null）。機体の識別は各機体の表の
+// 繰り返し見出し行（束ね行）で担う。フッタのページ番号は通しになる。
+export function buildBulkForm3DocDefinition(groups, options = {}) {
+  const orientation = resolveOrientation(options);
+  const tx = createTextReplacer(options.replacedChars);
+  const generatedAtText = resolveGeneratedAtText(options);
+
+  const content = [];
+  (groups ?? []).forEach((group, index) => {
+    const registrationLabel = resolveRegistrationLabel(group.aircraft);
+    content.push(buildForm3TitleNode(tx, index > 0));
+    content.push(buildAircraftHeaderTable(group.aircraft, tx));
+    // 脚注は独立ノードではなく表の最終行に入れる（脚注だけが
+    // 見出しの無いページに送られるのを防ぐ。buildForm3RecordsTable
+    // の footnoteRow の説明を参照）。
+    content.push(buildForm3RecordsTable(
+      group.records, tx, `様式3 点検整備記録｜${registrationLabel}`,
+      { footnoteRow: true }));
+  });
+
+  return {
+    pageSize: "A4",
+    pageOrientation: orientation,
+    pageMargins: PDF_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    header: () => null,
+    footer: buildFooter(generatedAtText),
+    content
   };
 }

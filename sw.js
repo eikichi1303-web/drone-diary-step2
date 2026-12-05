@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v38";
+const CACHE_NAME = "DER_STEP2_CACHE_v39";
 
 const FILES_TO_CACHE = [
   "./",
