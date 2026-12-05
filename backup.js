@@ -1,4 +1,8 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
+import {
+  getStoredLicenseKey,
+  importLicenseFromBackup
+} from "./license.js";
 
 const FORMAT_NAME = "DER_FLIGHT_LOG_STEP2";
 const FORMAT_VERSION = 3;
@@ -31,11 +35,13 @@ const MSG_IMPORT_DONE = "読み込みが終わりました。";
 const MSG_REOPEN_PAGES = "他の画面は、開き直すと反映されます。";
 const MSG_CLOSE = "閉じる";
 const MSG_CONFIRM = "この内容で読み込む";
+const MSG_LICENSE_EXPORT_NOTE = "ライセンスキーを含めて書き出します。キーも一緒に複製されますので、ファイルの取り扱いに注意してください。";
 
 const elements = {
   dbStatus: document.getElementById("dbStatus"),
   exportButton: document.getElementById("exportButton"),
   exportMessage: document.getElementById("exportMessage"),
+  licenseNote: document.getElementById("licenseExportNote"),
   selectFileButton: document.getElementById("selectFileButton"),
   backupFileInput: document.getElementById("backupFileInput"),
   previewArea: document.getElementById("previewArea"),
@@ -45,6 +51,7 @@ const elements = {
 
 let readSeq = 0;
 let pendingImport = null;
+let pendingLicenseKey = null;
 let isSaving = false;
 
 function setMessage(el, text, type = "") {
@@ -379,7 +386,11 @@ function renderPreview(data, existingIdsByStore) {
 
   const fragment = document.createDocumentFragment();
 
-  if (totalToAdd === 0) {
+  // 追加レコードが0件でも、ライセンス項目付きのバックアップであれば
+  // 確認UIを出して executeImport を通し、ライセンスだけを処理する
+  // （例：記録を取り込み済みの端末へ、後から購入したライセンスを渡す）。
+  // ライセンスが無い場合は従来どおり、確認は出さない。
+  if (totalToAdd === 0 && !pendingLicenseKey) {
     const noNewP = document.createElement("p");
     noNewP.textContent = MSG_NO_NEW;
     fragment.appendChild(noNewP);
@@ -398,6 +409,7 @@ function renderPreview(data, existingIdsByStore) {
     closeBtn.textContent = MSG_CLOSE;
     closeBtn.addEventListener("click", () => {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       resetFileInput();
     });
@@ -437,6 +449,7 @@ function renderPreview(data, existingIdsByStore) {
     closeBtn.textContent = MSG_CLOSE;
     closeBtn.addEventListener("click", () => {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       resetFileInput();
     });
@@ -508,6 +521,13 @@ async function handleExport() {
       data
     };
 
+    // ライセンスは専用経路でのみ扱う（仕様 3.4・3.5）。
+    // STORE_KEYS / counts / data には含めず、トップレベルの任意項目として足す。
+    const licenseKey = await getStoredLicenseKey();
+    if (licenseKey) {
+      payload.license = { format: 1, key: licenseKey };
+    }
+
     const jsonText = JSON.stringify(payload, null, 2);
     const blob = new Blob([jsonText], { type: "application/json" });
     const fileName = buildFileName(new Date());
@@ -537,6 +557,12 @@ async function handleFileSelected(event) {
   if (isSaving) return;
 
   const seq = ++readSeq;
+  // 新しいファイル選択が始まったら、前のファイルのプレビューと
+  // 保留中の取り込み内容は即座に破棄する。前の確認ボタンが残って
+  // いて、読み込み中に前のファイルが取り込まれる窓を閉じるため。
+  pendingImport = null;
+  pendingLicenseKey = null;
+  clearPreviewAndResult();
   const files = event.target.files;
   const file = files && files[0] ? files[0] : null;
 
@@ -544,6 +570,7 @@ async function handleFileSelected(event) {
     resetFileInput();
     if (seq === readSeq) {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       setMessage(elements.importMessage, MSG_NO_FILE, "error");
     }
@@ -559,6 +586,7 @@ async function handleFileSelected(event) {
     resetFileInput();
     if (seq === readSeq) {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       setMessage(elements.importMessage, MSG_READ_ERROR, "error");
       elements.selectFileButton.disabled = false;
@@ -580,16 +608,35 @@ async function handleFileSelected(event) {
     const validatedData = validateAndParseBackup(rawText, existingIdsByStore);
     if (!validatedData) {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       setMessage(elements.importMessage, MSG_INVALID_FILE, "error");
       return;
     }
 
     pendingImport = validatedData;
+
+    // ライセンス項目は validateAndParseBackup の対象外（専用経路。仕様 3.5）。
+    // 形だけ確認して控え、記録の取り込みが成功したあとで検証・保存する。
+    pendingLicenseKey = null;
+    try {
+      const parsedRaw = JSON.parse(rawText);
+      if (
+        isPlainObject(parsedRaw.license) &&
+        parsedRaw.license.format === 1 &&
+        typeof parsedRaw.license.key === "string"
+      ) {
+        pendingLicenseKey = parsedRaw.license.key;
+      }
+    } catch {
+      pendingLicenseKey = null;
+    }
+
     renderPreview(validatedData, existingIdsByStore);
   } catch {
     if (seq === readSeq) {
       pendingImport = null;
+      pendingLicenseKey = null;
       clearPreviewAndResult();
       setMessage(elements.importMessage, MSG_INVALID_FILE, "error");
     }
@@ -606,6 +653,7 @@ async function executeImport(confirmBtn) {
   if (isSaving || !pendingImport) return;
 
   const dataToSave = pendingImport;
+  const licenseKeyToImport = pendingLicenseKey;
   isSaving = true;
   confirmBtn.disabled = true;
   elements.selectFileButton.disabled = true;
@@ -710,10 +758,23 @@ async function executeImport(confirmBtn) {
 
     await transactionDone(tx);
 
+    // 記録の取り込みが成功したあとに、ライセンスを取り込む（仕様 3.5）。
+    // ライセンスの成否は記録の取り込み結果に影響させない。
+    // 成否の表示はライセンス画面で確認する運用とし、ここには足さない。
+    if (licenseKeyToImport) {
+      try {
+        await importLicenseFromBackup(licenseKeyToImport);
+      } catch {
+        // ライセンスを取り込めなくても記録の取り込みは成功として扱う。
+      }
+    }
+
     pendingImport = null;
+    pendingLicenseKey = null;
     renderResult(addedCounts, totalSkipped);
   } catch {
     pendingImport = null;
+    pendingLicenseKey = null;
     clearPreviewAndResult();
     setMessage(elements.importMessage, MSG_SAVE_ERROR, "error");
   } finally {
@@ -741,6 +802,18 @@ async function init() {
     elements.dbStatus.textContent = error.message || "データベースを開けませんでした。";
   } finally {
     if (db) db.close();
+  }
+
+  // ライセンスが保存されている場合だけ、書き出しの注意文を表示する。
+  // 判定は保存の有無だけで足りるため、getStoredLicenseKey() のみで見る。
+  if (elements.licenseNote) {
+    elements.licenseNote.textContent = MSG_LICENSE_EXPORT_NOTE;
+    try {
+      const storedKey = await getStoredLicenseKey();
+      elements.licenseNote.hidden = !storedKey;
+    } catch {
+      elements.licenseNote.hidden = true;
+    }
   }
 }
 

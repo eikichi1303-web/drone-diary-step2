@@ -6,7 +6,8 @@ const REQUIRED_STORES = [
   "flightRecords",
   "defects",
   "inspections",
-  "maintenances"
+  "maintenances",
+  "license"
 ];
 
 function createMissingStores(db, transaction) {
@@ -99,23 +100,37 @@ function createMissingStores(db, transaction) {
       store.createIndex("aircraftId", "aircraftId", { unique: false });
     }
   }
+
+  if (!db.objectStoreNames.contains("license")) {
+    db.createObjectStore("license", { keyPath: "id" });
+  }
 }
 
 function openAtVersion(version) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, version);
+    let blocked = false;
 
     request.onupgradeneeded = () => {
       createMissingStores(request.result, request.transaction);
     };
 
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      if (blocked) {
+        // blocked で reject 済みのあとに遅れて成功した接続は、
+        // 誰も保持しないため即座に閉じる（接続の放置を防ぐ）。
+        request.result.close();
+        return;
+      }
+      resolve(request.result);
+    };
 
     request.onerror = () => {
       reject(request.error || new Error("データベースを開けませんでした。"));
     };
 
     request.onblocked = () => {
+      blocked = true;
       reject(new Error("別の画面がデータベースを使用中です。ほかの確認用画面を閉じてください。"));
     };
   });
