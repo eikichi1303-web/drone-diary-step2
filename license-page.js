@@ -89,6 +89,8 @@ async function handleActivate() {
     const result = await activateLicense(elements.keyInput.value);
 
     if (result.ok) {
+      // 有効化できたら、貼り付けたキーを入力欄に残さない。
+      elements.keyInput.value = "";
       setMessage(TEXT.success, "success");
     } else {
       switch (result.reason) {
