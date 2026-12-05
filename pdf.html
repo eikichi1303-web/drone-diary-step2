@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172B49">
+  <title>DER FLIGHT LOG｜様式PDF出力（確認用）</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DER FLIGHT LOG</div>
+    <div class="env">STEP2 確認用｜様式PDF出力</div>
+  </header>
+
+  <main class="container">
+    <section class="notice">
+      <strong>独立確認ページ</strong>
+      <p>このページは様式のPDF出力を確認します。</p>
+      <ul class="notice-links">
+        <li><a href="./index.html">機体管理の確認ページへ</a></li>
+        <li><a href="./pilots.html">操縦者管理の確認ページへ</a></li>
+        <li><a href="./flights.html">飛行記録の確認ページへ</a></li>
+        <li><a href="./backup.html">バックアップの確認ページへ</a></li>
+        <li><a href="./license.html">ライセンスキーの確認ページへ</a></li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h1>様式PDF出力</h1>
+      <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+    </section>
+
+    <section class="panel">
+      <div id="pdfFixedTarget" hidden>
+        <p id="pdfFixedAircraft"></p>
+        <p id="pdfFixedInspection" class="muted"></p>
+      </div>
+
+      <div id="pdfConditions" class="form-grid">
+        <label>機体
+          <select id="pdfAircraftSelect"></select>
+        </label>
+        <label>様式
+          <!-- 様式1・様式3の選択肢は次弾（様式3・様式1の実装時）に有効化する -->
+          <select id="pdfFormSelect">
+            <option value="2" selected>様式2</option>
+            <option value="1" disabled>様式1</option>
+            <option value="3" disabled>様式3</option>
+          </select>
+        </label>
+        <label>日常点検記録
+          <select id="pdfInspectionSelect"></select>
+        </label>
+        <label>開始日
+          <input id="pdfStartDate" type="date" disabled>
+        </label>
+        <label>終了日
+          <input id="pdfEndDate" type="date" disabled>
+        </label>
+      </div>
+
+      <div class="form-grid">
+        <label><span id="pdfOrientationLabel"></span>
+          <select id="pdfOrientationSelect">
+            <option value="portrait"></option>
+            <option value="landscape"></option>
+          </select>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="pdfGenerateButton" class="primary" disabled>PDFを作成する</button>
+        <button type="button" id="pdfShareButton" class="primary" hidden>共有する</button>
+      </div>
+      <p id="pdfMessage" class="form-message" role="alert"></p>
+    </section>
+
+    <section id="pdfGlyphPanel" class="panel" hidden>
+      <h2 id="pdfGlyphHeading"></h2>
+      <div id="pdfGlyphList"></div>
+      <p id="pdfGlyphConfirm"></p>
+      <div class="actions">
+        <button type="button" id="pdfReplaceButton" class="primary"></button>
+      </div>
+    </section>
+  </main>
+
+  <footer>DER FLIGHT LOG｜STEP2 確認用</footer>
+  <script type="module" src="./pdf-export.js"></script>
+</body>
+</html>

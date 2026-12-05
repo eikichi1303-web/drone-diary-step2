@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v35";
+const CACHE_NAME = "DER_STEP2_CACHE_v36";
 
 const FILES_TO_CACHE = [
   "./",
@@ -16,6 +16,13 @@ const FILES_TO_CACHE = [
   "./backup.js",
   "./license.js",
   "./license-page.js",
+  "./pdf.html",
+  "./pdf-export.js",
+  "./pdf-core.js",
+  "./pdf-glyphs.js",
+  "./pdfmake.min.js",
+  "./pdf-fonts.js",
+  "./FONT-LICENSE.txt",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
@@ -69,7 +76,9 @@ self.addEventListener("fetch", event => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
 
-    const cached = await cache.match(event.request);
+    // クエリ付きURL（pdf.html?form=2&inspection=… や index.html?editAircraft=…
+    // など）でも precache 済みの素のURLに当たるよう、クエリを無視して照合する。
+    const cached = await cache.match(event.request, { ignoreSearch: true });
 
     if (cached) return cached;
 

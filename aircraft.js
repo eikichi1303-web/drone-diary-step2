@@ -999,6 +999,15 @@ async function renderAircraftInspectionsSection(aircraftId) {
     editBtn.disabled = inspectionActionInProgress;
     editBtn.addEventListener("click", () => openInspectionEditForm(inspection));
     actions.append(editBtn);
+    const pdfBtn = document.createElement("button");
+    pdfBtn.type = "button";
+    pdfBtn.className = "subtle";
+    pdfBtn.textContent = "PDF出力";
+    pdfBtn.disabled = inspectionActionInProgress;
+    pdfBtn.addEventListener("click", () => {
+      location.href = `./pdf.html?form=2&inspection=${encodeURIComponent(inspection.id)}`;
+    });
+    actions.append(pdfBtn);
     item.append(actions);
     listEl.append(item);
   }
@@ -2177,11 +2186,49 @@ async function deleteAircraft(record) {
     }
   }
 }
+// 欠字導線の受け口：pdf.html の欠字提示からのリンク
+// （?editInspection=<点検ID> / ?editAircraft=<機体ID>）で、対象の編集画面を開く。
+// クエリが無い通常の開き方には影響させない。対象が無ければ通常表示のままにする。
+async function handleEditQuery() {
+  const params = new URLSearchParams(location.search);
+  const editInspectionId = params.get("editInspection");
+  const editAircraftId = params.get("editAircraft");
+  if (!editInspectionId && !editAircraftId) return;
+  // 編集画面を開いた（または対象が無かった）後はクエリを取り除く。
+  // 編集の途中で再読み込みしても、編集画面が開き直さないようにするため。
+  const clearEditQuery = () => history.replaceState(null, "", location.pathname);
+  try {
+    if (editInspectionId) {
+      const tx = db.transaction(["inspections"], "readonly");
+      const inspection = await requestResult(tx.objectStore("inspections").get(editInspectionId));
+      await transactionDone(tx);
+      if (!inspection) { clearEditQuery(); return; }
+      const aircraftTx = db.transaction(["aircraft"], "readonly");
+      const aircraft = await requestResult(aircraftTx.objectStore("aircraft").get(inspection.aircraftId));
+      await transactionDone(aircraftTx);
+      if (!aircraft) { clearEditQuery(); return; }
+      await beginEdit(aircraft);
+      await openInspectionEditForm(inspection);
+      clearEditQuery();
+    } else if (editAircraftId) {
+      const tx = db.transaction(["aircraft"], "readonly");
+      const aircraft = await requestResult(tx.objectStore("aircraft").get(editAircraftId));
+      await transactionDone(tx);
+      if (!aircraft) { clearEditQuery(); return; }
+      await beginEdit(aircraft);
+      clearEditQuery();
+    }
+  } catch (error) {
+    console.error(error);
+    // 受け口の処理に失敗しても、通常表示は妨げない。
+  }
+}
 async function initialize() {
   try {
     db = await openStep2Database();
     $("dbStatus").textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
     await renderAircraft();
+    await handleEditQuery();
   } catch (error) {
     $("dbStatus").textContent = `準備エラー：${error.message}`;
     $("newAircraftButton").disabled = true;
