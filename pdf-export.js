@@ -22,6 +22,8 @@ const TEXT = {
   share: "共有する",
   // W-10 生成失敗の知らせ
   generateFailed: "PDFを作成できませんでした。時間をおいてもう一度お試しください。",
+  // 生成成功の知らせ（2026-12-05 実機確認での本人の指示で追加。緑帯で出す）
+  generated: "生成しました。共有ボタンから保存してください。",
   // W-13 欠字の提示（見出し）
   glyphHeading: "次の文字は、PDFで使うフォントに含まれていません。",
   // W-14 欠字の対象表示の型
@@ -102,13 +104,15 @@ function updateGenerateButton() {
   elements.generateButton.textContent = generating ? TEXT.generating : TEXT.generate;
 }
 
-// 条件が変わったら、保持している File は破棄し、共有ボタンを隠す。
+// 条件が変わったら、保持している File は破棄し、共有ボタンを隠し、
+// 生成成功などの知らせも消す（古い知らせを残さない）。
 function invalidateFile() {
   generationToken++;
   currentFile = null;
   pendingMissing = null;
   elements.shareButton.hidden = true;
   elements.glyphPanel.hidden = true;
+  setMessage("");
 }
 
 // 生成中は条件コントロールを無効化し、出来上がるPDFが画面の条件と
@@ -302,6 +306,9 @@ async function runGeneration(replacedChars) {
     // 出力条件の記憶（仕様 6-2）は生成成功時に全条件を保存する。
     saveConditions();
     elements.shareButton.hidden = false;
+    // 生成できたことを緑帯で知らせる（共有ボタンの出現だけでは
+    // 気づかれず、作成ボタンが繰り返し押されてしまうため）。
+    setMessage(TEXT.generated, "success");
   } catch (error) {
     console.error(error);
     currentFile = null;
