@@ -40,6 +40,8 @@ let filterPilotId = "";
 let filterStartDate = "";
 let filterEndDate = "";
 let sortOrder = "takeoff_desc";
+let filterPanelOpen = false;
+let completedGroupOpen = false;
 const STATUS_LABELS = {
   "下書き": "一時保存",
   "飛行中": "飛行中",
@@ -932,6 +934,22 @@ function formatJapanDateTime(value) {
       hour: "2-digit", minute: "2-digit", hourCycle: "h23"
     }).format(date);
 }
+function formatJapanDatePart(value) {
+  if (!value) return "未入力";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "日時不明";
+  return new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(date);
+}
+function formatJapanTimePart(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).format(date);
+}
 async function loadAircraftAndPilots(selectedAircraftId = "", selectedPilotId = "") {
   const tx = db.transaction(["aircraft", "pilots"], "readonly");
   const aircraftRequest = requestResult(tx.objectStore("aircraft").getAll());
@@ -1000,6 +1018,7 @@ function updateFilterMasterOptions(aircraftRecords, pilotRecords) {
   pilotSelect.value = filterPilotId;
 }
 function resetFilterState() {
+  completedGroupOpen = false;
   filterKeyword = "";
   filterStatus = "ALL";
   filterAircraftId = "";
@@ -1082,6 +1101,27 @@ function filterRecords(records, aircraftNameById, pilotNameById) {
       if (!matchesKeyword(record, aircraftNameById, pilotNameById)) return false;
       return true;
     });
+}
+function hasNonDefaultFilter() {
+  return filterKeyword.trim() !== "" ||
+    filterStatus !== "ALL" ||
+    filterAircraftId !== "" ||
+    filterPilotId !== "" ||
+    filterStartDate !== "" ||
+    filterEndDate !== "";
+}
+function isFoldedRecord(record) {
+  // 畳み群は「完了」と「取消し済み」。どちらも status は「完了」で、
+  // 取消し済みは isCancelledFlight で判別される（従来の出し分けどおり）。
+  return record.status === "完了";
+}
+function applyFilterPanelState() {
+  const body = $("filterBody");
+  if (body) body.hidden = !filterPanelOpen;
+  const mark = $("filterToggleMark");
+  if (mark) mark.textContent = filterPanelOpen ? "△" : "▽";
+  const toggle = $("filterToggle");
+  if (toggle) toggle.setAttribute("aria-expanded", String(filterPanelOpen));
 }
 function compareDateValues(aVal, bVal, ascending, missingFirst = false) {
   const aMs = aVal ? Date.parse(aVal) : Number.NaN;
@@ -1987,6 +2027,96 @@ async function returnToDraft(record) {
     $("dbStatus").textContent = "飛行中の記録を一時保存に戻しました。";
   } catch (error) { $("dbStatus").textContent = error.message || "一時保存に戻せませんでした。"; }
 }
+function buildFlightStrip(record, aircraftNameById, pilotNameById) {
+  const strip = document.createElement("article");
+  strip.className = "flight-strip";
+  const cancelled = isCancelledFlight(record);
+  const line1 = document.createElement("div");
+  line1.className = "strip-line1";
+  const dateSpan = document.createElement("span");
+  dateSpan.className = "strip-date";
+  dateSpan.textContent = formatJapanDatePart(record.takeoffAt);
+  line1.append(dateSpan);
+  const takeoffTime = formatJapanTimePart(record.takeoffAt);
+  const landingTime = formatJapanTimePart(record.landingAt);
+  const timeRange = takeoffTime && landingTime ? `${takeoffTime}–${landingTime}` : takeoffTime;
+  if (timeRange) {
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "strip-times";
+    timeSpan.textContent = timeRange;
+    line1.append(timeSpan);
+  }
+  const flightMinutes = getFlightMinutesForRecord(record);
+  if (flightMinutes !== null && flightMinutes !== undefined) {
+    const minutesSpan = document.createElement("span");
+    minutesSpan.className = "strip-minutes";
+    minutesSpan.textContent = formatMinutes(flightMinutes);
+    line1.append(minutesSpan);
+  }
+  const status = document.createElement("span");
+  status.className = "badge" + (record.status === "下書き" ? "" : " stopped");
+  status.textContent = displayStatus(record.status);
+  line1.append(status);
+  if (cancelled) {
+    const cancelBadge = document.createElement("span");
+    cancelBadge.className = "badge cancelled";
+    cancelBadge.textContent = "取消し済み";
+    line1.append(cancelBadge);
+  }
+  strip.append(line1);
+  const { aircraftName, pilotName } = resolveDisplayNames(record, aircraftNameById, pilotNameById);
+  const line2Parts = [];
+  if (aircraftName) line2Parts.push(aircraftName);
+  if (pilotName) line2Parts.push(pilotName);
+  if (record.purpose) line2Parts.push(record.purpose);
+  if (line2Parts.length > 0) {
+    const line2 = document.createElement("div");
+    line2.className = "strip-line2";
+    line2.textContent = line2Parts.join("｜");
+    strip.append(line2);
+  }
+  const actions = document.createElement("div");
+  actions.className = "strip-actions";
+  actions.addEventListener("click", event => event.stopPropagation());
+  const detailButton = document.createElement("button");
+  detailButton.className = "subtle";
+  detailButton.textContent = "詳細";
+  detailButton.addEventListener("click", () => beginView(record));
+  actions.append(detailButton);
+  if (record.status === "下書き" || record.status === "飛行中") {
+    const editButton = document.createElement("button");
+    editButton.className = "subtle";
+    editButton.textContent = record.status === "飛行中" ? "続ける" : "編集";
+    editButton.addEventListener("click", () => beginEdit(record));
+    actions.append(editButton);
+    if (record.status === "下書き") {
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "subtle";
+      deleteButton.textContent = "削除";
+      deleteButton.addEventListener("click", () => deleteFlight(record));
+      actions.append(deleteButton);
+    } else {
+      const backButton = document.createElement("button");
+      backButton.className = "subtle";
+      backButton.textContent = "一時保存";
+      backButton.addEventListener("click", () => returnToDraft(record));
+      actions.append(backButton);
+    }
+  } else if (record.status === "完了" && !cancelled) {
+    const editButton = document.createElement("button");
+    editButton.className = "subtle";
+    editButton.textContent = "編集";
+    editButton.addEventListener("click", () => beginEdit(record));
+    const cancelButton = document.createElement("button");
+    cancelButton.className = "subtle";
+    cancelButton.textContent = "取消し";
+    cancelButton.addEventListener("click", () => beginCancel(record));
+    actions.append(editButton, cancelButton);
+  }
+  strip.append(actions);
+  strip.addEventListener("click", () => beginView(record));
+  return strip;
+}
 async function renderFlights() {
   const mySequence = ++renderSequence;
   const tx = db.transaction(["flightRecords", "aircraft", "pilots"], "readonly");
@@ -2032,104 +2162,37 @@ async function renderFlights() {
   if (emptyFilteredEl) {
     emptyFilteredEl.hidden = sorted.length !== 0;
   }
-  for (const record of sorted) {
-    const card = document.createElement("article");
-    card.className = "aircraft-card";
-    const info = document.createElement("div");
-    const title = document.createElement("h3");
-    const status = document.createElement("span");
-    status.className = "badge" + (record.status === "下書き" ? "" : " stopped");
-    status.textContent = displayStatus(record.status);
-    title.textContent = "飛行記録";
-    title.append(" ", status);
-    const cancelled = isCancelledFlight(record);
-    if (cancelled) {
-      const cancelBadge = document.createElement("span");
-      cancelBadge.className = "badge cancelled";
-      cancelBadge.textContent = "取消し済み";
-      title.append(" ", cancelBadge);
+  const folded = sorted.filter(isFoldedRecord);
+  const visible = sorted.filter(record => !isFoldedRecord(record));
+  for (const record of visible) {
+    list.append(buildFlightStrip(record, aircraftNameById, pilotNameById));
+  }
+  if (folded.length > 0) {
+    const groupOpen = completedGroupOpen || hasNonDefaultFilter();
+    const foldToggle = document.createElement("button");
+    foldToggle.type = "button";
+    foldToggle.className = "fold-toggle";
+    foldToggle.setAttribute("aria-expanded", String(groupOpen));
+    const foldLabel = document.createElement("span");
+    foldLabel.textContent = `完了した記録（${folded.length}件）`;
+    const foldMark = document.createElement("span");
+    foldMark.setAttribute("aria-hidden", "true");
+    foldMark.textContent = groupOpen ? "△" : "▽";
+    foldToggle.append(foldLabel, foldMark);
+    const foldGroup = document.createElement("div");
+    foldGroup.className = "fold-group";
+    foldGroup.hidden = !groupOpen;
+    for (const record of folded) {
+      foldGroup.append(buildFlightStrip(record, aircraftNameById, pilotNameById));
     }
-    const takeoffMeta = document.createElement("div");
-    takeoffMeta.className = "card-meta";
-    takeoffMeta.textContent = `離陸日時：${formatJapanDateTime(record.takeoffAt)}`;
-    const updatedMeta = document.createElement("div");
-    updatedMeta.className = "card-meta";
-    updatedMeta.textContent = `更新日時：${formatJapanDateTime(record.updatedAt)}`;
-    info.append(title, takeoffMeta, updatedMeta);
-    const { aircraftName, pilotName } = resolveDisplayNames(record, aircraftNameById, pilotNameById);
-    if (aircraftName) {
-      const aircraftMeta = document.createElement("div");
-      aircraftMeta.className = "card-meta";
-      aircraftMeta.textContent = `機体：${aircraftName}`;
-      info.append(aircraftMeta);
-    }
-    if (pilotName) {
-      const pilotMeta = document.createElement("div");
-      pilotMeta.className = "card-meta";
-      pilotMeta.textContent = `操縦者：${pilotName}`;
-      info.append(pilotMeta);
-    }
-    if (record.purpose) {
-      const purposeMeta = document.createElement("div");
-      purposeMeta.className = "card-meta";
-      purposeMeta.textContent = `目的：${record.purpose}`;
-      info.append(purposeMeta);
-    }
-    const flightMinutes = getFlightMinutesForRecord(record);
-    if (flightMinutes !== null && flightMinutes !== undefined) {
-      const minutesMeta = document.createElement("div");
-      minutesMeta.className = "card-meta";
-      minutesMeta.textContent = `飛行時間：${formatMinutes(flightMinutes)}`;
-      info.append(minutesMeta);
-    }
-    if (cancelled) {
-      const cancelAtMeta = document.createElement("div");
-      cancelAtMeta.className = "card-meta cancel-meta";
-      cancelAtMeta.textContent = `取消し日時：${formatJapanDateTime(record.cancelledAt)}`;
-      const cancelReasonMeta = document.createElement("div");
-      cancelReasonMeta.className = "card-meta cancel-meta";
-      cancelReasonMeta.textContent = `取消理由：${record.cancelReason ?? ""}`;
-      info.append(cancelAtMeta, cancelReasonMeta);
-    }
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const detailButton = document.createElement("button");
-    detailButton.className = "subtle";
-    detailButton.textContent = "詳細";
-    detailButton.addEventListener("click", () => beginView(record));
-    actions.append(detailButton);
-    if (record.status === "下書き" || record.status === "飛行中") {
-      const editButton = document.createElement("button");
-      editButton.className = "subtle";
-      editButton.textContent = record.status === "飛行中" ? "続ける" : "編集";
-      editButton.addEventListener("click", () => beginEdit(record));
-      actions.append(editButton);
-      if (record.status === "下書き") {
-        const deleteButton = document.createElement("button");
-        deleteButton.className = "subtle";
-        deleteButton.textContent = "削除";
-        deleteButton.addEventListener("click", () => deleteFlight(record));
-        actions.append(deleteButton);
-      } else {
-        const backButton = document.createElement("button");
-        backButton.className = "subtle";
-        backButton.textContent = "一時保存";
-        backButton.addEventListener("click", () => returnToDraft(record));
-        actions.append(backButton);
-      }
-    } else if (record.status === "完了" && !cancelled) {
-      const editButton = document.createElement("button");
-      editButton.className = "subtle";
-      editButton.textContent = "編集";
-      editButton.addEventListener("click", () => beginEdit(record));
-      const cancelButton = document.createElement("button");
-      cancelButton.className = "subtle";
-      cancelButton.textContent = "取消し";
-      cancelButton.addEventListener("click", () => beginCancel(record));
-      actions.append(editButton, cancelButton);
-    }
-    card.append(info, actions);
-    list.append(card);
+    foldToggle.addEventListener("click", () => {
+      const willOpen = foldGroup.hidden;
+      completedGroupOpen = willOpen;
+      foldGroup.hidden = !willOpen;
+      foldMark.textContent = willOpen ? "△" : "▽";
+      foldToggle.setAttribute("aria-expanded", String(willOpen));
+    });
+    list.append(foldToggle, foldGroup);
   }
 }
 async function beginView(record) {
@@ -2615,6 +2678,12 @@ if ($("clearFilterButton")) {
       } catch (error) {
         $("dbStatus").textContent = error.message;
       }
+    });
+}
+if ($("filterToggle")) {
+  $("filterToggle").addEventListener("click", () => {
+      filterPanelOpen = !filterPanelOpen;
+      applyFilterPanelState();
     });
 }
 initialize();

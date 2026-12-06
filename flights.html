@@ -36,7 +36,11 @@
       <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
 
       <div id="filterBar" class="filter-bar" hidden>
-        <h2>検索・絞り込み</h2>
+        <button type="button" id="filterToggle" class="filter-toggle" aria-expanded="false">
+          <span>検索・絞り込み</span>
+          <span id="filterToggleMark" aria-hidden="true">▽</span>
+        </button>
+        <div id="filterBody" hidden>
         <div class="form-grid">
           <label>キーワード
             <input id="filterKeyword" type="text">
@@ -87,6 +91,7 @@
 
         <div class="actions">
           <button type="button" id="clearFilterButton" class="subtle">条件をクリア</button>
+        </div>
         </div>
       </div>
 

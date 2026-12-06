@@ -74,6 +74,18 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .badge { display: inline-block; border-radius: 20px; padding: 3px 9px; font-size: .78rem; background: #e8edf4; color: var(--navy); margin-left: 6px; }
 .badge.stopped { background: #f8e9e7; color: #8a3027; }
 .badge.cancelled { background: #e5e5e5; color: #595959; border: 1px solid #bdbdbd; }
+.filter-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; background: none; border: none; padding: 2px 0; color: var(--navy); font-size: 1.25rem; font-weight: 700; text-align: left; }
+#filterBody { margin-top: 12px; }
+.flight-strip { border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: 9px; padding: 10px 12px; cursor: pointer; }
+.strip-line1 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-weight: 600; color: var(--navy); }
+.strip-line1 .badge { margin-left: 0; }
+.strip-minutes { color: var(--muted); font-weight: 400; font-size: .88rem; }
+.strip-line2 { color: var(--muted); font-size: .88rem; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.strip-actions button { padding: 5px 10px; font-size: .85rem; }
+.fold-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; background: var(--paper); color: var(--navy); font-weight: 700; padding: 10px 12px; }
+.fold-group { display: grid; gap: 10px; }
+.fold-group[hidden] { display: none; }
 .empty { text-align: center; padding: 24px; color: var(--muted); }
 form { margin-top: 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
