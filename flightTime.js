@@ -89,6 +89,31 @@ function getTokyoDateString(isoOrDateValue) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+// 様式1の総飛行時間「保存値」のチェーン計算（仕様 12044 4-3・
+// 2026-12-05 追補の案B）。数えられる完了記録を離陸順に累積し、
+// Map<記録ID, その記録までの累積分> を返す純関数（DBには触れない）。
+// 飛行時間の決定は表示用と同じ getFlightMinutesForRecord を使う。
+// 導出できない（null）記録は加算せず、その記録自身の値もその時点の
+// 累積（加算前と同値）とするため、計算後も保存値が欠けたままの
+// 数えられる完了記録は残らない。
+export function computeSavedTotals(aircraft, records) {
+  const completedFlights = sortCompletedFlights(
+    (records ?? []).filter(isCountableCompletedFlight)
+  );
+  let total = Number.isFinite(aircraft?.initialTotalFlightMinutes)
+    ? aircraft.initialTotalFlightMinutes
+    : 0;
+  const totals = new Map();
+  for (const record of completedFlights) {
+    const minutes = getFlightMinutesForRecord(record);
+    if (minutes !== null && minutes !== undefined) {
+      total += minutes;
+    }
+    totals.set(record.id, total);
+  }
+  return totals;
+}
+
 export function calculateAircraftTotalFlightMinutesAsOf(aircraft, records, dateString) {
   const filtered = records.filter(record => {
     if (!isCountableCompletedFlight(record)) return false;

@@ -1,9 +1,16 @@
 // 様式PDF出力の共通基盤（DOMなしのコアモジュール）。
 // 工程15 様式PDF仕様 v1.0（12044）＋追補に基づく。第1弾は様式2、
-// 第2弾で様式3（単体＋一括）を追加した。
-// 記録データへの書き込みは一切しない（読み取り専用）。
+// 第2弾で様式3（単体＋一括）、第3弾で様式1（単体＋一括）を追加した。
+// 記録データへの書き込みは backfillSavedTotals（様式1の保存値の補完・
+// 整合化）のみで、収集・欠字検査・文書生成は読み取り専用。
 import { requestResult, transactionDone } from "./db.js";
 import { findMissingGlyphs } from "./pdf-glyphs.js";
+import {
+  computeSavedTotals,
+  isCountableCompletedFlight,
+  sortCompletedFlights,
+  getFlightMinutesForRecord
+} from "./flightTime.js";
 
 export const PDF_FONT_FAMILY = "DERSubset";
 const PDF_FONT_FILE = "der-subset-font.ttf";
@@ -779,6 +786,701 @@ export function buildBulkForm3DocDefinition(groups, options = {}) {
     content.push(buildForm3RecordsTable(
       group.records, tx, `様式3 点検整備記録｜${registrationLabel}`,
       { footnoteRow: true }));
+  });
+
+  return {
+    pageSize: "A4",
+    pageOrientation: orientation,
+    pageMargins: PDF_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    header: () => null,
+    footer: buildFooter(generatedAtText),
+    content
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 様式1（飛行日誌）：JST 日時ヘルパー
+// ---------------------------------------------------------------------------
+
+// 日時の変換はすべて JST 固定（端末のタイムゾーンに依存させない。
+// 仕様 3節）。flightTime.js の getTokyoDateString は private のため、
+// formatGeneratedAt と同じ Intl＋Asia/Tokyo の方式でここに持つ。
+const jstDateTimeFormatter = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23"
+});
+
+function getJstParts(isoValue) {
+  if (!isoValue) return null;
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = Object.fromEntries(
+    jstDateTimeFormatter.formatToParts(date).map(part => [part.type, part.value])
+  );
+  return parts;
+}
+
+// ISO文字列 → JST の日付文字列 "YYYY-MM-DD"（変換できなければ ""）。
+export function getJstDateString(isoValue) {
+  const parts = getJstParts(isoValue);
+  if (!parts) return "";
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+// ISO文字列 → JST の "YYYY/M/D"。
+function formatJstDateSlash(isoValue) {
+  const parts = getJstParts(isoValue);
+  if (!parts) return "";
+  return `${Number(parts.year)}/${Number(parts.month)}/${Number(parts.day)}`;
+}
+
+// ISO文字列 → JST の "HH:MM"（24時間）。
+function formatJstTime(isoValue) {
+  const parts = getJstParts(isoValue);
+  if (!parts) return "";
+  return `${parts.hour}:${parts.minute}`;
+}
+
+// 着陸時刻の表示：着陸の JST 日付が離陸と異なる場合は「M/D HH:MM」とし、
+// 日をまたいだことが分かるようにする（仕様 4-3）。同じ日なら「HH:MM」。
+function formatJstLanding(takeoffAt, landingAt) {
+  const landingParts = getJstParts(landingAt);
+  if (!landingParts) return "";
+  const time = `${landingParts.hour}:${landingParts.minute}`;
+  if (getJstDateString(landingAt) === getJstDateString(takeoffAt)) return time;
+  return `${Number(landingParts.month)}/${Number(landingParts.day)} ${time}`;
+}
+
+// ---------------------------------------------------------------------------
+// 様式1：保存値の補完（バックフィル）
+// ---------------------------------------------------------------------------
+
+// 保存値の補完＋整合化（修正ラウンド F-3、Claude レビュー条件2の
+// 方針 (a)）：数えられる完了記録について、保存値が欠けているものは
+// チェーン計算値で埋め、保存値がチェーン計算値と食い違うものは
+// 計算値に書き直す。4つの書き込み経路（完了・修正保存・取消し・
+// 機体保存）では常に「保存値＝チェーン計算値」が保たれるため、
+// 食い違いはバックアップ取込みで差し込まれた記録か旧データしか
+// 生まず、どちらも計算値が正（取込み経路そのものは変更しない）。
+// 戻り値は { filled, corrected, written }：filled は欠けを埋めた件数、
+// corrected は食い違いを直した件数、written はその合計。書き込む
+// 必要が無ければ書き込みをせず全て 0 を返す（冪等：2回目は変更0件）。
+// 書き戻しでは対象記録の updatedAt・revision を変えず、editHistories
+// も書かない。様式1で記録へ書き込むのはこの関数だけ（収集・生成は
+// 読み取り専用）。
+export async function backfillSavedTotals(db, aircraftId) {
+  const noWork = { filled: 0, corrected: 0, written: 0 };
+  const readTx = db.transaction(["aircraft", "flightRecords"], "readonly");
+  const aircraft = await requestResult(
+    readTx.objectStore("aircraft").get(aircraftId)
+  );
+  if (!aircraft) {
+    await transactionDone(readTx);
+    return noWork;
+  }
+  const records = await requestResult(
+    readTx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+  );
+  await transactionDone(readTx);
+  const totals = computeSavedTotals(aircraft, records);
+  const needsWrite = records.some(record =>
+    totals.has(record.id) &&
+    record.totalFlightMinutesAtCompletion !== totals.get(record.id)
+  );
+  if (!needsWrite) return noWork;
+
+  // 書き込みトランザクション内で機体マスターと記録を読み直してから、
+  // 値が変わる記録だけを書き戻す（確定事項2と同じ規則。マスターの
+  // 読み直しは、マルチタブで初期値が変わった場合に古い値で計算
+  // しないため）。
+  const tx = db.transaction(["aircraft", "flightRecords"], "readwrite");
+  const freshAircraft = await requestResult(
+    tx.objectStore("aircraft").get(aircraftId)
+  );
+  if (!freshAircraft) {
+    // 読み直しの間に機体が消えた場合は書き込まない。
+    tx.abort();
+    return noWork;
+  }
+  const store = tx.objectStore("flightRecords");
+  const freshRecords = await requestResult(
+    store.index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+  );
+  const freshTotals = computeSavedTotals(freshAircraft, freshRecords);
+  let filled = 0;
+  let corrected = 0;
+  for (const record of freshRecords) {
+    if (!freshTotals.has(record.id)) continue;
+    const value = freshTotals.get(record.id);
+    const current = record.totalFlightMinutesAtCompletion;
+    if (current !== value) {
+      store.put({ ...record, totalFlightMinutesAtCompletion: value });
+      if (Number.isFinite(current)) corrected++;
+      else filled++;
+    }
+  }
+  await transactionDone(tx);
+  return { filled, corrected, written: filled + corrected };
+}
+
+// ---------------------------------------------------------------------------
+// 様式1（飛行日誌）のデータ収集
+// ---------------------------------------------------------------------------
+
+// スナップショットの全10項目（aircraft.js の AIRCRAFT_SNAPSHOT_FIELDS と
+// 同じ。差異検知はこの全項目を比較する。仕様 決定事項6）。
+const AIRCRAFT_SNAPSHOT_FIELDS = [
+  "name",
+  "registrationMark",
+  "aircraftType",
+  "model",
+  "typeCertificationNumber",
+  "hasAircraftCertification",
+  "aircraftCertificationClass",
+  "aircraftCertificationNumber",
+  "manufacturer",
+  "serialNumber"
+];
+
+// createAircraftSnapshot と同じ正規化（文字列は ""、真偽値は false）で
+// 署名を作る。スナップショットの形が多少違っても比較がぶれないように。
+function snapshotSignature(snapshot) {
+  return JSON.stringify(AIRCRAFT_SNAPSHOT_FIELDS.map(field => {
+    const value = snapshot?.[field];
+    if (field === "hasAircraftCertification") return Boolean(value);
+    return value ?? "";
+  }));
+}
+
+// 期間の絞り込み（日付文字列の比較。両端含む、空欄側は無制限、
+// 逆転期間は範囲が空になり0件）。
+function isDateInPeriod(dateString, period) {
+  const date = String(dateString ?? "");
+  if (!date) return false;
+  const startDate = String(period?.startDate ?? "");
+  const endDate = String(period?.endDate ?? "");
+  if (startDate && date < startDate) return false;
+  if (endDate && date > endDate) return false;
+  return true;
+}
+
+// 不具合の対象判定（仕様 4-3 の4条件のいずれか）。
+function isDefectTarget(defect, flightsById, aircraftId, period) {
+  const startDate = String(period?.startDate ?? "");
+  const endDate = String(period?.endDate ?? "");
+  // 条件1：発生日が期間内。
+  if (isDateInPeriod(defect.date, period)) return true;
+  // 条件2：処置年月日が空でなく期間内。
+  if (defect.actionDate && isDateInPeriod(defect.actionDate, period)) return true;
+  // 条件3：未処置の持ち越し（処置年月日が空で、発生日が終了日以前。
+  // 終了日が空欄なら上限なし）。
+  if (!defect.actionDate && (!endDate || String(defect.date ?? "") <= endDate)) {
+    return true;
+  }
+  // 条件4：紐づく飛行記録（この機体のもの）が存在し、その離陸日
+  // （JST）が期間内。紐づく記録の状態は問わない。
+  const linked = defect.flightRecordId ? flightsById.get(defect.flightRecordId) : null;
+  if (linked && linked.aircraftId === aircraftId) {
+    if (isDateInPeriod(getJstDateString(linked.takeoffAt), period)) return true;
+  }
+  return false;
+}
+
+// 1機体分の様式1データを、読み取り済みのレコードから組み立てる
+// （collectForm1Data / collectBulkForm1Data の共通部）。
+// 対象記録に保存値が欠けていれば { ok: false, reason: "totals-missing" }
+// とするが、その場合も records / defects / headerSource /
+// snapshotDiffers は組み立てて返す（修正ラウンド F-2：W-12・W-18 の
+// 立ち表示の判定と、不具合のみ文書の生成判定を、保存値の欠落から
+// 独立させるため）。
+function buildForm1Collection(aircraft, allFlights, allDefects, period) {
+  const countable = (allFlights ?? []).filter(isCountableCompletedFlight);
+  const inPeriod = countable.filter(record =>
+    isDateInPeriod(getJstDateString(record.takeoffAt), period)
+  );
+  const records = sortCompletedFlights(inPeriod);
+
+  // 補完の後に呼ばれる前提で、それでも保存値が欠ける場合のガード
+  // （黙って再計算値を出さない。計画 4-6）。
+  const hasMissingTotal = records.some(record =>
+    !Number.isFinite(record.totalFlightMinutesAtCompletion)
+  );
+
+  // 機体ヘッダの出典：対象記録のうち最新の記録のスナップショット。
+  // スナップショットを持たない記録は出典・差異検知の対象から外し、
+  // どれにも無ければ機体マスターにフォールバックする。
+  const withSnapshots = records.filter(record =>
+    record.aircraftSnapshot && typeof record.aircraftSnapshot === "object"
+  );
+  let headerSource = aircraft;
+  let snapshotDiffers = false;
+  if (withSnapshots.length > 0) {
+    headerSource = withSnapshots[withSnapshots.length - 1].aircraftSnapshot;
+    const signatures = new Set(withSnapshots.map(record => snapshotSignature(record.aircraftSnapshot)));
+    snapshotDiffers = signatures.size >= 2;
+  }
+
+  // 逆転期間（開始日 > 終了日）は範囲が空：飛行記録は isDateInPeriod
+  // で0件になるが、不具合の条件3（未処置の持ち越し）は開始日を見ない
+  // ため、ここで明示的に0件にする（修正ラウンド F-1。Q2 の承認済みの
+  // 扱い：逆転期間は対象0件として W-17 で止める）。
+  const startDate = String(period?.startDate ?? "");
+  const endDate = String(period?.endDate ?? "");
+  const periodReversed = startDate !== "" && endDate !== "" && startDate > endDate;
+  const flightsById = new Map((allFlights ?? []).map(record => [record.id, record]));
+  const defects = periodReversed
+    ? []
+    : (allDefects ?? []).filter(defect =>
+        isDefectTarget(defect, flightsById, aircraft.id, period)
+      );
+  defects.sort(compareMaintenancesAsc);
+
+  if (hasMissingTotal) {
+    return {
+      ok: false, reason: "totals-missing",
+      aircraft, records, defects, headerSource, snapshotDiffers
+    };
+  }
+  return { ok: true, aircraft, records, defects, headerSource, snapshotDiffers };
+}
+
+// 1機体分の様式1データを集める。機体が無ければ
+// { ok: false, reason: "not-found" }。
+export async function collectForm1Data(db, aircraftId, period = {}) {
+  const tx = db.transaction(["aircraft", "flightRecords", "defects"], "readonly");
+  const aircraft = await requestResult(
+    tx.objectStore("aircraft").get(aircraftId)
+  );
+  if (!aircraft) {
+    return { ok: false, reason: "not-found" };
+  }
+  const allFlights = await requestResult(
+    tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+  );
+  const allDefects = await requestResult(
+    tx.objectStore("defects").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+  );
+  await transactionDone(tx);
+  return buildForm1Collection(aircraft, allFlights, allDefects, period);
+}
+
+// 一括出力用：全機体について同じ収集を行い、飛行記録が1件以上、
+// または不具合が1件以上ある機体だけを groups に入れる。groups の
+// 並びは機体画面と同じ名前順（様式3一括と同じ）。
+// 保存値が欠けた記録が含まれる機体があれば totalsMissingAircraftId で
+// その機体を伝える（呼び出し側は W-10 で止める）。
+export async function collectBulkForm1Data(db, period = {}) {
+  const tx = db.transaction(["aircraft", "flightRecords", "defects"], "readonly");
+  const aircraftList = await requestResult(tx.objectStore("aircraft").getAll());
+  const allFlights = await requestResult(tx.objectStore("flightRecords").getAll());
+  const allDefects = await requestResult(tx.objectStore("defects").getAll());
+  await transactionDone(tx);
+  aircraftList.sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "ja"));
+  const flightsByAircraft = new Map();
+  for (const record of allFlights) {
+    const list = flightsByAircraft.get(record.aircraftId);
+    if (list) list.push(record);
+    else flightsByAircraft.set(record.aircraftId, [record]);
+  }
+  const defectsByAircraft = new Map();
+  for (const record of allDefects) {
+    const list = defectsByAircraft.get(record.aircraftId);
+    if (list) list.push(record);
+    else defectsByAircraft.set(record.aircraftId, [record]);
+  }
+  const groups = [];
+  let totalFlights = 0;
+  let totalDefects = 0;
+  let totalsMissingAircraftId = "";
+  for (const aircraft of aircraftList) {
+    const collected = buildForm1Collection(
+      aircraft,
+      flightsByAircraft.get(aircraft.id) ?? [],
+      defectsByAircraft.get(aircraft.id) ?? [],
+      period
+    );
+    if (!collected.ok) {
+      if (!totalsMissingAircraftId) totalsMissingAircraftId = aircraft.id;
+      continue;
+    }
+    if (collected.records.length === 0 && collected.defects.length === 0) continue;
+    groups.push({
+      aircraft,
+      headerSource: collected.headerSource,
+      records: collected.records,
+      defects: collected.defects,
+      snapshotDiffers: collected.snapshotDiffers
+    });
+    totalFlights += collected.records.length;
+    totalDefects += collected.defects.length;
+  }
+  return {
+    groups,
+    skippedCount: aircraftList.length - groups.length,
+    totalFlights,
+    totalDefects,
+    totalsMissingAircraftId
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 様式1 欠字検査
+// ---------------------------------------------------------------------------
+
+// 様式1の飛行記録の表の列名（仕様 4-3 の10列）。
+const FORM1_COLUMN_LABELS = [
+  "飛行年月日", "飛行の概要", "離陸場所", "離陸時刻", "着陸場所",
+  "着陸時刻", "飛行時間", "総飛行時間", "操縦者", "安全に影響のあった事項"
+];
+
+// 飛行の概要の項目名見出し（仕様 4-3。欠字検査では「飛行の概要」の
+// 欄として扱う）。
+const FORM1_OVERVIEW_FIELDS = [
+  { key: "purpose", label: "目的" },
+  { key: "route", label: "経路" },
+  { key: "waypoints", label: "経由地" },
+  { key: "prohibitedAirspace", label: "飛行禁止空域" },
+  { key: "flightMethod", label: "飛行の方法" }
+];
+
+// 様式1の不具合の欄の列名（仕様 4-3 の5列）。
+const FORM1_DEFECT_COLUMN_LABELS = ["発生年月日", "不具合事項", "処置年月日", "処置内容", "確認者"];
+
+// 表の締め行の文字列（様式3と同じ文字列・体裁。永吉さん決定 2026-12-06）。
+const FORM1_CLOSING_TEXT = "――― 以下余白 ―――";
+
+// 飛行の概要セルの文字列：「項目名：値」を改行区切りで並べ、空の項目は
+// 見出しごと省く。保存値「該当なし」は表明としてそのまま出す（計画 論点I）。
+function buildOverviewText(record) {
+  const lines = [];
+  for (const field of FORM1_OVERVIEW_FIELDS) {
+    const value = String(record?.[field.key] ?? "");
+    if (value.trim() === "") continue;
+    lines.push(`${field.label}：${value}`);
+  }
+  return lines.join("\n");
+}
+
+// 操縦者セルの文字列：氏名。技能証明の交付がある場合（hasLicense が
+// true で licenseNumber がある場合）のみ、番号を改行して併記する。
+function buildPilotText(record) {
+  const snapshot = record?.pilotSnapshot ?? {};
+  const name = String(snapshot.name ?? "");
+  if (snapshot.hasLicense && snapshot.licenseNumber) {
+    return `${name}\n${snapshot.licenseNumber}`;
+  }
+  return name;
+}
+
+// 安全に影響のあった事項セルの文字列：「あり」の場合のみ、
+// safetyDetails と aircraftCondition を出す（両方あれば改行で並べる）。
+function buildSafetyText(record) {
+  if (record?.safetyIssue !== "あり") return "";
+  return [record.safetyDetails, record.aircraftCondition]
+    .map(value => String(value ?? ""))
+    .filter(value => value !== "")
+    .join("\n");
+}
+
+// 様式1（単体は1要素の配列として渡す）全体の欠字を
+// [{ recordLabel, fieldLabel, char, linkKind, recordId, aircraftId }] で返す。
+// linkKind は "flight"（飛行記録側）／"defect"（不具合側）／
+// "aircraft"（機体ヘッダ側）。重複排除キーは様式3と同じ
+// recordLabel＋fieldLabel＋char＋recordId＋aircraftId。
+export function checkGlyphsForForm1Groups(groups) {
+  const entries = [];
+  const seen = new Set();
+
+  const scan = (text, entryRecordLabel, fieldLabel, linkKind, recordId, aircraftId) => {
+    for (const char of findMissingGlyphs(text)) {
+      const key = `${entryRecordLabel}|${fieldLabel}|${char}|${recordId ?? ""}|${aircraftId ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ recordLabel: entryRecordLabel, fieldLabel, char, linkKind, recordId, aircraftId });
+    }
+  };
+
+  // 固定文字列（タイトル・列見出し・見出し・以下余白）は文書全体で
+  // 一度だけ走査し、先頭の対象記録に帰属させる。飛行記録があれば
+  // その先頭、不具合だけの場合は先頭の不具合に帰属させる。
+  let fixedTarget = null;
+  for (const group of groups ?? []) {
+    if (group.records?.length > 0) {
+      fixedTarget = {
+        label: `飛行記録（${formatDateJP(getJstDateString(group.records[0].takeoffAt))}）`,
+        linkKind: "flight",
+        recordId: group.records[0].id,
+        aircraftId: group.aircraft.id
+      };
+      break;
+    }
+    if (!fixedTarget && group.defects?.length > 0) {
+      fixedTarget = {
+        label: `不具合（${formatDateJP(group.defects[0].date)}）`,
+        linkKind: "defect",
+        recordId: group.defects[0].id,
+        aircraftId: group.aircraft.id
+      };
+    }
+  }
+  if (fixedTarget) {
+    const { label, linkKind, recordId, aircraftId } = fixedTarget;
+    scan("飛行日誌（様式1）", label, "タイトル", linkKind, recordId, aircraftId);
+    scan("様式1 飛行日誌", label, "タイトル", linkKind, recordId, aircraftId);
+    for (const columnLabel of FORM1_COLUMN_LABELS) {
+      scan(columnLabel, label, columnLabel, linkKind, recordId, aircraftId);
+    }
+    for (const field of FORM1_OVERVIEW_FIELDS) {
+      scan(field.label, label, "飛行の概要", linkKind, recordId, aircraftId);
+    }
+    scan("不具合", label, "不具合", linkKind, recordId, aircraftId);
+    for (const columnLabel of FORM1_DEFECT_COLUMN_LABELS) {
+      scan(columnLabel, label, columnLabel, linkKind, recordId, aircraftId);
+    }
+    scan(FORM1_CLOSING_TEXT, label, "以下余白", linkKind, recordId, aircraftId);
+  }
+
+  for (const group of groups ?? []) {
+    const { aircraft, headerSource, records, defects } = group;
+    const aircraftLabel = "機体";
+    const header = headerSource ?? aircraft;
+    // 機体ヘッダ（出典＝スナップショットまたはマスター。ラベルと値）
+    for (const field of AIRCRAFT_HEADER_FIELDS) {
+      scan(field.label, aircraftLabel, field.label, "aircraft", "", aircraft.id);
+      scan(header[field.key], aircraftLabel, field.label, "aircraft", "", aircraft.id);
+    }
+    // 2ページ目以降のヘッダ・一括の繰り返し見出し行・ファイル名に使う表示名
+    scan(resolveRegistrationLabel(header), aircraftLabel, "登録記号", "aircraft", "", aircraft.id);
+
+    for (const record of records ?? []) {
+      const recordLabel = `飛行記録（${formatDateJP(getJstDateString(record.takeoffAt))}）`;
+      scan(formatJstDateSlash(record.takeoffAt), recordLabel, "飛行年月日", "flight", record.id, aircraft.id);
+      for (const field of FORM1_OVERVIEW_FIELDS) {
+        scan(record[field.key], recordLabel, "飛行の概要", "flight", record.id, aircraft.id);
+      }
+      scan(record.takeoffLocation, recordLabel, "離陸場所", "flight", record.id, aircraft.id);
+      scan(formatJstTime(record.takeoffAt), recordLabel, "離陸時刻", "flight", record.id, aircraft.id);
+      scan(record.landingLocation, recordLabel, "着陸場所", "flight", record.id, aircraft.id);
+      scan(formatJstLanding(record.takeoffAt, record.landingAt), recordLabel, "着陸時刻", "flight", record.id, aircraft.id);
+      // 飛行時間・総飛行時間は表示文字列（「X時間Y分」）も走査対象に含める。
+      scan(formatFlightMinutes(getFlightMinutesForRecord(record)), recordLabel, "飛行時間", "flight", record.id, aircraft.id);
+      scan(formatFlightMinutes(record.totalFlightMinutesAtCompletion), recordLabel, "総飛行時間", "flight", record.id, aircraft.id);
+      scan(record.pilotSnapshot?.name, recordLabel, "操縦者", "flight", record.id, aircraft.id);
+      if (record.pilotSnapshot?.hasLicense) {
+        scan(record.pilotSnapshot?.licenseNumber, recordLabel, "操縦者", "flight", record.id, aircraft.id);
+      }
+      scan(buildSafetyText(record), recordLabel, "安全に影響のあった事項", "flight", record.id, aircraft.id);
+    }
+
+    for (const defect of defects ?? []) {
+      const recordLabel = `不具合（${formatDateJP(defect.date)}）`;
+      scan(formatDateSlash(defect.date), recordLabel, "発生年月日", "defect", defect.id, aircraft.id);
+      scan(defect.description, recordLabel, "不具合事項", "defect", defect.id, aircraft.id);
+      scan(formatDateSlash(defect.actionDate), recordLabel, "処置年月日", "defect", defect.id, aircraft.id);
+      scan(defect.actionDescription, recordLabel, "処置内容", "defect", defect.id, aircraft.id);
+      scan(defect.confirmedBy, recordLabel, "確認者", "defect", defect.id, aircraft.id);
+    }
+  }
+
+  return entries;
+}
+
+// ---------------------------------------------------------------------------
+// 様式1 docDefinition（単体＋一括）
+// ---------------------------------------------------------------------------
+
+// 様式1の飛行記録の表の列幅。指示書の初期値（横向き前提）は、縦向き
+// （本文幅 約527pt）では「飛行の概要」の "*" 列に pdfmake が確保する
+// 最小幅（約100pt）と合わせると本文幅を超え、表がページ外へはみ出した。
+// そのため固定列の合計を 426pt に収め、縦・横ともにはみ出しと
+// 対象文字列（日付・時刻・総飛行時間）の折り返しが無いことを生成PDFで
+// 確認した値に調整した（tests1/test-form1.mjs の列幅プローブ）。
+const FORM1_WIDTHS = [46, "*", 60, 30, 60, 44, 46, 50, 44, 46];
+
+// 様式1の不具合の表の列幅（指示書の初期値）。
+const FORM1_DEFECT_WIDTHS = [56, "*", 56, 140, 72];
+
+function buildForm1TitleNode(tx, pageBreakBefore) {
+  const node = {
+    text: tx("飛行日誌（様式1）"),
+    fontSize: 14,
+    bold: true,
+    color: NAVY,
+    margin: [0, 0, 0, 10]
+  };
+  if (pageBreakBefore) node.pageBreak = "before";
+  return node;
+}
+
+// 飛行記録の表。groupLabel がある場合（一括）は、繰り返し見出しの
+// 1行目に「様式1 飛行日誌｜{登録記号}」の束ね行を置く（headerRows: 2）。
+// 末尾に締め行（空行＋「以下余白」の行）を付ける（様式3と同じ
+// 文字列・体裁：全列を束ねる colSpan・中央寄せ・罫線は全辺あり）。
+function buildForm1FlightsTable(records, tx, groupLabel) {
+  const body = [];
+  let headerRows = 1;
+  if (groupLabel) {
+    body.push([
+      { text: tx(groupLabel), colSpan: 10, bold: true, fillColor: HEADER_FILL, fontSize: 9 },
+      {}, {}, {}, {}, {}, {}, {}, {}, {}
+    ]);
+    headerRows = 2;
+  }
+  body.push(FORM1_COLUMN_LABELS.map(label => ({
+    text: label, bold: true, fillColor: HEADER_FILL, fontSize: 8.5
+  })));
+  for (const record of records) {
+    body.push([
+      { text: tx(formatJstDateSlash(record.takeoffAt)), fontSize: 9 },
+      { text: tx(buildOverviewText(record)), fontSize: 9 },
+      { text: tx(record.takeoffLocation), fontSize: 9 },
+      { text: tx(formatJstTime(record.takeoffAt)), fontSize: 9 },
+      { text: tx(record.landingLocation), fontSize: 9 },
+      { text: tx(formatJstLanding(record.takeoffAt, record.landingAt)), fontSize: 9 },
+      { text: tx(formatFlightMinutes(getFlightMinutesForRecord(record))), fontSize: 9 },
+      // 総飛行時間は保存値をそのまま表示する（再計算しない）。
+      { text: tx(formatFlightMinutes(record.totalFlightMinutesAtCompletion)), fontSize: 9 },
+      { text: tx(buildPilotText(record)), fontSize: 9 },
+      { text: tx(buildSafetyText(record)), fontSize: 9 }
+    ]);
+  }
+  const emptyRow = FORM1_COLUMN_LABELS.map(() => ({ text: "", fontSize: 9 }));
+  body.push(emptyRow);
+  body.push([
+    { text: tx(FORM1_CLOSING_TEXT), colSpan: 10, alignment: "center", fontSize: 9 },
+    {}, {}, {}, {}, {}, {}, {}, {}, {}
+  ]);
+  return {
+    table: {
+      widths: FORM1_WIDTHS,
+      headerRows,
+      dontBreakRows: true,
+      body
+    },
+    margin: [0, 0, 0, 6]
+  };
+}
+
+// 不具合の表専用レイアウト：先頭行（見出し）の上辺（lineIndex 0）
+// だけ罫線を引かない。それ以外は既定レイアウトのまま（layout は
+// 既定に重ねて適用される）。見出し行は colSpan の罫線なしセルだが、
+// headerRows の繰り返し描画では colSpan の埋めセル側に既定の罫線が
+// 残り、見出しの上に短い罫線が出てしまうため（描画確認で検出）、
+// レイアウト側でも上辺を抑止する。
+const FORM1_DEFECT_TABLE_LAYOUT = {
+  hLineWidth: i => (i === 0 ? 0 : 1)
+};
+
+// 不具合の欄（見出し＋5列の表）。不具合が0件なら見出しと列見出しだけを
+// 出し中身は空にする（仕様 4-3）。締め行は付けない。
+// groupLabel がある場合（一括）は、表に束ね行を付け、
+// 表が複数ページにまたがっても機体の識別が繰り返されるようにする。
+// 【F-7】見出し「不具合」は独立したテキストノードではなく、表の
+// 繰り返し見出し行（headerRows）の先頭に置く。テキストノードの
+// ままでは、見出しだけがページ末尾に残り表が次ページに送られる
+// 割れ方があった（実測で再現）。行の並びは従来の見た目と同じ
+// （見出し→［束ね行］→列見出し）とし、見出しの体裁も従来と同等
+// （11pt・太字・#172B49・塗りなし・罫線なし）に保つ。pdfmake に
+// keepWithNext 相当の指定はないため、表のヘッダーブロックごと
+// 次ページへ送られる割れ方だけが残るが、見出しが単独で残ることは
+// なく、ヘッダーは次ページにも繰り返される。
+function buildForm1DefectsSection(defects, tx, groupLabel) {
+  const body = [];
+  let headerRows = 0;
+  body.push([
+    { text: tx("不具合"), colSpan: 5, fontSize: 11, bold: true, color: NAVY, border: [false, false, false, false] },
+    {}, {}, {}, {}
+  ]);
+  headerRows += 1;
+  if (groupLabel) {
+    body.push([
+      { text: tx(groupLabel), colSpan: 5, bold: true, fillColor: HEADER_FILL, fontSize: 9 },
+      {}, {}, {}, {}
+    ]);
+    headerRows += 1;
+  }
+  body.push(FORM1_DEFECT_COLUMN_LABELS.map(label => ({
+    text: label, bold: true, fillColor: HEADER_FILL, fontSize: 8.5
+  })));
+  headerRows += 1;
+  for (const defect of defects ?? []) {
+    body.push([
+      { text: tx(formatDateSlash(defect.date)), fontSize: 9 },
+      { text: tx(defect.description), fontSize: 9 },
+      { text: tx(formatDateSlash(defect.actionDate)), fontSize: 9 },
+      { text: tx(defect.actionDescription), fontSize: 9 },
+      { text: tx(defect.confirmedBy), fontSize: 9 }
+    ]);
+  }
+  return [
+    {
+      table: {
+        widths: FORM1_DEFECT_WIDTHS,
+        headerRows,
+        dontBreakRows: true,
+        body
+      },
+      layout: FORM1_DEFECT_TABLE_LAYOUT,
+      margin: [0, 0, 0, 6]
+    }
+  ];
+}
+
+export function buildForm1DocDefinition(data, options = {}) {
+  const { aircraft, records, defects, headerSource } = data;
+  const orientation = resolveOrientation(options);
+  const tx = createTextReplacer(options.replacedChars);
+  const generatedAtText = resolveGeneratedAtText(options);
+  const header = headerSource ?? aircraft;
+  const registrationLabel = resolveRegistrationLabel(header);
+
+  const content = [
+    buildForm1TitleNode(tx, false),
+    buildAircraftHeaderTable(header, tx)
+  ];
+  // 飛行記録の表は、飛行記録が1件以上ある場合のみ出す（0件・不具合
+  // のみの場合は不具合の欄だけの文書になる。仕様 決定事項7）。
+  if ((records ?? []).length > 0) {
+    content.push(buildForm1FlightsTable(records, tx, null));
+  }
+  content.push(...buildForm1DefectsSection(defects, tx, null));
+
+  return {
+    pageSize: "A4",
+    pageOrientation: orientation,
+    pageMargins: PDF_PAGE_MARGINS,
+    defaultStyle: PDF_DEFAULT_STYLE,
+    header: buildRunningHeader("様式1 飛行日誌", registrationLabel, tx),
+    footer: buildFooter(generatedAtText),
+    content
+  };
+}
+
+// 一括（方式(c)：全機体分を1つの docDefinition にまとめる）。
+// ページ余白の header は使わない（null）。機体の識別は各機体の表の
+// 繰り返し見出し行（束ね行）で担う。フッタのページ番号は通しになる。
+export function buildBulkForm1DocDefinition(groups, options = {}) {
+  const orientation = resolveOrientation(options);
+  const tx = createTextReplacer(options.replacedChars);
+  const generatedAtText = resolveGeneratedAtText(options);
+
+  const content = [];
+  (groups ?? []).forEach((group, index) => {
+    const header = group.headerSource ?? group.aircraft;
+    const registrationLabel = resolveRegistrationLabel(header);
+    const groupLabel = `様式1 飛行日誌｜${registrationLabel}`;
+    content.push(buildForm1TitleNode(tx, index > 0));
+    content.push(buildAircraftHeaderTable(header, tx));
+    if ((group.records ?? []).length > 0) {
+      content.push(buildForm1FlightsTable(group.records, tx, groupLabel));
+    }
+    content.push(...buildForm1DefectsSection(group.defects, tx, groupLabel));
   });
 
   return {

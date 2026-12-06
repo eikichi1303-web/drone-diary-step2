@@ -8,6 +8,13 @@ import {
   buildForm3DocDefinition,
   buildBulkForm3DocDefinition,
   checkGlyphsForForm3Groups,
+  backfillSavedTotals,
+  collectForm1Data,
+  collectBulkForm1Data,
+  buildForm1DocDefinition,
+  buildBulkForm1DocDefinition,
+  checkGlyphsForForm1Groups,
+  getJstDateString,
   buildPeriodTarget,
   buildPdfFileName,
   resolveRegistrationLabel,
@@ -17,8 +24,9 @@ import { initLicense, getLicenseState } from "./license.js";
 
 // ======================================================================
 // 画面文言（工程15 様式PDF出力の文言。wordings-form2.md /
-// wordings-form3.md の承認済み文言（いずれも 2026-12-05 本人承認）を
-// 使う。これ以外の新しい画面文言は足さない。）
+// wordings-form3.md（いずれも 2026-12-05 本人承認）と
+// wordings-form1.md（2026-12-06 本人承認）の承認済み文言を使う。
+// これ以外の新しい画面文言は足さない。）
 // ======================================================================
 const TEXT = {
   // W-07 生成ボタン（pdf.html 側の初期表示と一致させる）
@@ -56,7 +64,15 @@ const TEXT = {
   // W-16 一括で対象0件の機体を省く知らせ
   bulkSkipsEmpty: "対象期間に記録がない機体は、一括出力に含まれません。",
   // W-17 対象0件で生成を止める知らせ（様式3単体／一括）
-  form3Zero: "対象期間に記録がありません。"
+  form3Zero: "対象期間に記録がありません。",
+  // W-17 対象0件で生成を止める知らせ（様式1単体／一括。様式3と同じ文字列）
+  form1Zero: "対象期間に記録がありません。",
+  // W-12 様式1で期間内に機体情報（スナップショット）の変更があった
+  // ときの知らせ（生成は止めない、生成前の立ち表示。wordings-form1.md）
+  snapshotChanged: "期間内に機体情報の変更がありました。最新の機体情報で出力します。",
+  // W-18 様式1で飛行記録が無く不具合だけを出す場合の知らせ
+  // （生成は止めない、生成前の立ち表示。wordings-form1.md）
+  defectsOnly: "飛行記録がないため、不具合の欄のみを出力します。"
   // ダウンロード経路での完了の知らせは出さない（文言なし）。
 };
 
@@ -105,6 +121,8 @@ let generationToken = 0;
 let inspectionLoadToken = 0;
 // 一括の W-16 件数確認の世代トークン（持ち越し修正2）。
 let bulkNoticeToken = 0;
+// 様式1単体の W-12・W-18 立ち表示確認の世代トークン。
+let form1NoticeToken = 0;
 // ライセンス確認（初期化時に一度だけ始める）。
 let licensePromise = null;
 
@@ -128,7 +146,21 @@ function currentInspectionId() {
 }
 
 function currentOrientation() {
+  // 【F-8】様式1は横向き固定（利用者決定 2026-12-06）。保存済み条件に
+  // 縦が残っていても、様式1が選ばれている間は横で生成する。
+  if (currentForm() === "1") return "landscape";
   return elements.orientationSelect.value === "landscape" ? "landscape" : "portrait";
+}
+
+// 【F-8】様式1が選ばれている間は向きセレクトを横に固定して無効化する。
+// 様式2・3では（生成中でない限り）有効に戻す。
+function syncOrientationLock() {
+  if (currentForm() === "1") {
+    elements.orientationSelect.value = "landscape";
+    elements.orientationSelect.disabled = true;
+  } else {
+    elements.orientationSelect.disabled = generating;
+  }
 }
 
 function currentPeriod() {
@@ -138,9 +170,9 @@ function currentPeriod() {
   };
 }
 
-// 一括（全機体）が選ばれているか。様式3のときだけ成立する。
+// 一括（全機体）が選ばれているか。様式1・3のときだけ成立する。
 function isBulkSelected() {
-  return !fixedMode && currentForm() === "3" &&
+  return !fixedMode && (currentForm() === "3" || currentForm() === "1") &&
     elements.aircraftSelect.value === BULK_AIRCRAFT_VALUE;
 }
 
@@ -148,8 +180,8 @@ function updateGenerateButton() {
   let ready;
   if (fixedMode) {
     ready = Boolean(fixedInspectionId);
-  } else if (currentForm() === "3") {
-    // 様式3単体・一括とも、機体（または全機体）が選ばれていれば押せる。
+  } else if (currentForm() === "3" || currentForm() === "1") {
+    // 様式1・3単体・一括とも、機体（または全機体）が選ばれていれば押せる。
     // 記録0件の知らせは生成時に出す。
     ready = Boolean(elements.aircraftSelect.value);
   } else {
@@ -178,7 +210,8 @@ function setConditionsDisabled(disabled) {
   elements.inspectionSelect.disabled = disabled;
   elements.startDate.disabled = disabled || currentForm() === "2";
   elements.endDate.disabled = disabled || currentForm() === "2";
-  elements.orientationSelect.disabled = disabled;
+  // 【F-8】様式1の間は生成が終わっても向きは無効のままにする。
+  elements.orientationSelect.disabled = disabled || currentForm() === "1";
   elements.replaceButton.disabled = disabled;
 }
 
@@ -202,7 +235,7 @@ function isValidOrientation(value) {
   return value === "portrait" || value === "landscape";
 }
 
-// 様式ごとのデフォルトの向き（様式2・3は縦。様式1は次弾で横）。
+// 様式ごとのデフォルトの向き（様式2・3は縦。様式1は横）。
 function defaultOrientation(form) {
   return form === "1" ? "landscape" : "portrait";
 }
@@ -364,11 +397,11 @@ async function loadInspectionOptions() {
 // 様式切替の制御
 // ---------------------------------------------------------------------------
 
-// 機体セレクトの「全機体」選択肢は様式3のときだけ存在させる。
+// 機体セレクトの「全機体」選択肢は様式1・3のときだけ存在させる。
 function refreshBulkOption() {
   const select = elements.aircraftSelect;
   const existing = [...select.options].find(option => option.value === BULK_AIRCRAFT_VALUE);
-  const bulkAvailable = !fixedMode && currentForm() === "3";
+  const bulkAvailable = !fixedMode && (currentForm() === "3" || currentForm() === "1");
   if (bulkAvailable && !existing) {
     const option = document.createElement("option");
     option.value = BULK_AIRCRAFT_VALUE;
@@ -393,34 +426,101 @@ function applyFormMode() {
   if (inspectionLabel) {
     inspectionLabel.style.display = isForm2 ? "" : "none";
   }
-  // 期間の開始日・終了日は様式3のとき有効、様式2のとき無効。
+  // 期間の開始日・終了日は様式1・3のとき有効、様式2のとき無効。
   elements.startDate.disabled = isForm2;
   elements.endDate.disabled = isForm2;
   refreshBulkOption();
+  // 【F-8】向きの固定も様式に追随させる。
+  syncOrientationLock();
 }
 
 // 一括の W-16 知らせ（生成前の立ち表示）：全機体が選ばれている間、
 // 記録のある機体が1つ以上あり、かつ期間内に記録の無い機体が1つ以上
 // あるときだけ出す。全機体に記録がある／機体そのものが0件のときは
 // 出さない（後者は生成時の W-17 が受け持つ）。
+// 様式1では「記録」は飛行記録と不具合の両方を指す（wordings-form1.md）。
 async function refreshBulkSkipNotice() {
   const token = ++bulkNoticeToken;
   if (!isBulkSelected() || !db) return;
-  let bulk;
+  let hasTargets = false;
+  let skippedCount = 0;
+  let totalsMissing = false;
   try {
-    bulk = await collectBulkForm3Data(db, currentPeriod());
+    if (currentForm() === "1") {
+      const bulk = await collectBulkForm1Data(db, currentPeriod());
+      hasTargets = bulk.totalFlights + bulk.totalDefects > 0;
+      skippedCount = bulk.skippedCount;
+      totalsMissing = Boolean(bulk.totalsMissingAircraftId);
+    } else {
+      const bulk = await collectBulkForm3Data(db, currentPeriod());
+      hasTargets = bulk.totalRecords > 0;
+      skippedCount = bulk.skippedCount;
+    }
   } catch (error) {
     console.error(error);
     return;
   }
   // 確認の間に条件が変わっていたら、古い結果は捨てる（持ち越し修正2）。
   if (token !== bulkNoticeToken || !isBulkSelected()) return;
-  if (bulk.totalRecords > 0 && bulk.skippedCount > 0) {
+  if (totalsMissing) {
+    // 様式1で保存値が欠けた機体がある間は、その機体が省かれる理由が
+    // 記録なしとは限らないため W-16 は出さない（生成時に補完が走り、
+    // それでも欠ければ W-10 の分岐が受け持つ）。
+    if (elements.message.textContent === TEXT.bulkSkipsEmpty) {
+      setMessage("");
+    }
+    return;
+  }
+  if (hasTargets && skippedCount > 0) {
     // 生成側の表示（成功・失敗など）があればそちらを優先する。
     if (!elements.message.textContent) {
       setMessage(TEXT.bulkSkipsEmpty);
     }
   } else if (elements.message.textContent === TEXT.bulkSkipsEmpty) {
+    setMessage("");
+  }
+}
+
+// 様式1単体の W-12・W-18 知らせ（生成前の立ち表示。W-16 と同じ仕組み）：
+// 様式1単体が選ばれている間、条件が変わるたびに読み取り専用の軽い
+// 確認を行い、該当するときだけ出す。どちらにも当たる場合は W-12 を
+// 優先する（不具合のみの場合は飛行記録が無いことが前提のため、
+// 通常は同時に当たらない）。生成側の表示があればそちらを優先する。
+// 【F-2】判定は保存値の欠け（totals-missing）と独立に行う：収集が
+// totals-missing で止まっても、添付された records/defects/
+// snapshotDiffers で W-12・W-18 を判定する（生成可否の W-10 判定とは
+// 別。W-16 の抑制条件とも混ぜない）。
+async function refreshForm1Notice() {
+  const token = ++form1NoticeToken;
+  if (fixedMode || currentForm() !== "1" || isBulkSelected() || !db) return;
+  const aircraftId = elements.aircraftSelect.value || "";
+  if (!aircraftId) return;
+  let data;
+  try {
+    data = await collectForm1Data(db, aircraftId, currentPeriod());
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+  // 確認の間に条件が変わっていたら、古い結果は捨てる。
+  if (token !== form1NoticeToken) return;
+  if (fixedMode || currentForm() !== "1" || isBulkSelected()) return;
+  let notice = "";
+  if (data.ok || data.reason === "totals-missing") {
+    if (data.snapshotDiffers) {
+      notice = TEXT.snapshotChanged;
+    } else if (data.records.length === 0 && data.defects.length > 0) {
+      notice = TEXT.defectsOnly;
+    }
+  }
+  if (notice) {
+    if (!elements.message.textContent) {
+      setMessage(notice);
+    }
+  } else if (
+    elements.message.textContent === TEXT.snapshotChanged ||
+    elements.message.textContent === TEXT.defectsOnly
+  ) {
     setMessage("");
   }
 }
@@ -443,6 +543,10 @@ function renderGlyphPanel(missing) {
       link.href = `./index.html?editAircraft=${encodeURIComponent(aircraftId)}`;
     } else if (entry.linkKind === "maintenance") {
       link.href = `./index.html?editMaintenance=${encodeURIComponent(recordId)}`;
+    } else if (entry.linkKind === "flight") {
+      link.href = `./flights.html?editFlight=${encodeURIComponent(recordId)}`;
+    } else if (entry.linkKind === "defect") {
+      link.href = `./index.html?editDefect=${encodeURIComponent(recordId)}`;
     } else {
       link.href = `./index.html?editInspection=${encodeURIComponent(recordId)}`;
     }
@@ -578,14 +682,156 @@ async function produceBulkForm3File(replacedChars) {
   return generatePdfFile(docDefinition, fileName);
 }
 
+async function produceForm1File(replacedChars) {
+  const aircraftId = elements.aircraftSelect.value || "";
+  const period = currentPeriod();
+  // 保存値の補完は、収集の前に独立したステップとして行う（確定事項4）。
+  // 補完そのものが失敗したら W-10 で止める（wordings-form1.md Q1）。
+  try {
+    await backfillSavedTotals(db, aircraftId);
+  } catch (error) {
+    console.error(error);
+    setMessage(TEXT.generateFailed, "error");
+    return null;
+  }
+  const data = await collectForm1Data(db, aircraftId, period);
+  if (!data.ok) {
+    if (data.reason === "totals-missing" && data.records.length === 0 && data.defects.length > 0) {
+      // 【F-2】不具合のみの文書は飛行の表を出さないため、保存値の
+      // 欠けでは止めない。そのまま生成へ進む（data は ok:false だが
+      // records/defects 等が添付されている）。
+    } else if (data.reason === "totals-missing") {
+      // 補完の後でも保存値が欠ける場合は W-10 で止める（Q1）。
+      // 飛行の表を出す文書はこちらに限る（F-2）。
+      setMessage(TEXT.generateFailed, "error");
+      return null;
+    } else {
+      setMessage(TEXT.notFound, "error");
+      return null;
+    }
+  }
+  if (data.records.length === 0 && data.defects.length === 0) {
+    // 飛行・不具合とも0件は知らせて止める（空のPDFは出さない）。
+    // 逆転期間も範囲が空になるため、ここに落ちる（Q2）。
+    setMessage(TEXT.form1Zero, "error");
+    return null;
+  }
+
+  if (!replacedChars) {
+    const missing = checkGlyphsForForm1Groups([{
+      aircraft: data.aircraft,
+      headerSource: data.headerSource,
+      records: data.records,
+      defects: data.defects
+    }]);
+    if (missing.length > 0) {
+      pendingMissing = missing;
+      pendingGlyphFallback = { recordId: "", aircraftId: data.aircraft.id };
+      renderGlyphPanel(missing);
+      return null;
+    }
+  }
+
+  const docDefinition = buildForm1DocDefinition(data, {
+    orientation: currentOrientation(),
+    replacedChars: replacedChars ?? [],
+    generatedAt: new Date()
+  });
+  // ファイル名の対象期間は飛行記録（離陸日・JST）から取る。
+  // 不具合のみの場合は不具合の発生日から取る。
+  const targetRecords = data.records.length > 0
+    ? data.records.map(record => ({ date: getJstDateString(record.takeoffAt) }))
+    : data.defects;
+  const fileName = buildPdfFileName({
+    registrationLabel: resolveRegistrationLabel(data.headerSource),
+    formName: "様式1",
+    target: buildPeriodTarget(period, targetRecords)
+  });
+  return generatePdfFile(docDefinition, fileName);
+}
+
+async function produceBulkForm1File(replacedChars) {
+  // 一括はライセンス判定を先に行う（仕様 6-3。様式3一括とまったく
+  // 同じ分岐・文言）。確認中も生成しない。
+  const settled = await waitLicenseChecked();
+  if (!settled) {
+    setMessage(TEXT.licenseChecking, "error");
+    return null;
+  }
+  const status = getLicenseState().status;
+  if (status === "checking") {
+    setMessage(TEXT.licenseChecking, "error");
+    return null;
+  }
+  if (status !== "paid") {
+    setMessage(TEXT.bulkLicenseRequired, "error");
+    return null;
+  }
+
+  const period = currentPeriod();
+  // 全機体について保存値の補完を行う（収集の前。確定事項4）。
+  // 失敗したら W-10 で止める。
+  try {
+    const tx = db.transaction(["aircraft"], "readonly");
+    const aircraftList = await requestResult(tx.objectStore("aircraft").getAll());
+    await transactionDone(tx);
+    for (const aircraft of aircraftList) {
+      await backfillSavedTotals(db, aircraft.id);
+    }
+  } catch (error) {
+    console.error(error);
+    setMessage(TEXT.generateFailed, "error");
+    return null;
+  }
+  const bulk = await collectBulkForm1Data(db, period);
+  if (bulk.totalsMissingAircraftId) {
+    setMessage(TEXT.generateFailed, "error");
+    return null;
+  }
+  if (bulk.totalFlights + bulk.totalDefects === 0) {
+    setMessage(TEXT.form1Zero, "error");
+    return null;
+  }
+
+  if (!replacedChars) {
+    const missing = checkGlyphsForForm1Groups(bulk.groups);
+    if (missing.length > 0) {
+      pendingMissing = missing;
+      pendingGlyphFallback = { recordId: "", aircraftId: "" };
+      renderGlyphPanel(missing);
+      return null;
+    }
+  }
+
+  const docDefinition = buildBulkForm1DocDefinition(bulk.groups, {
+    orientation: currentOrientation(),
+    replacedChars: replacedChars ?? [],
+    generatedAt: new Date()
+  });
+  const allFlights = bulk.groups.flatMap(group => group.records);
+  const targetRecords = allFlights.length > 0
+    ? allFlights.map(record => ({ date: getJstDateString(record.takeoffAt) }))
+    : bulk.groups.flatMap(group => group.defects);
+  const fileName = buildPdfFileName({
+    registrationLabel: TEXT.allAircraft,
+    formName: "様式1",
+    target: `${buildPeriodTarget(period, targetRecords)}_一括`
+  });
+  return generatePdfFile(docDefinition, fileName);
+}
+
 function produceFile(replacedChars) {
   if (fixedMode || currentForm() === "2") {
     return produceForm2File(replacedChars);
   }
   if (isBulkSelected()) {
-    return produceBulkForm3File(replacedChars);
+    return currentForm() === "1"
+      ? produceBulkForm1File(replacedChars)
+      : produceBulkForm3File(replacedChars);
   }
-  return produceForm3File(replacedChars);
+  return currentForm() === "1"
+    ? produceForm1File(replacedChars)
+    : produceForm3File(replacedChars);
 }
 
 async function runGeneration(replacedChars) {
@@ -699,11 +945,14 @@ async function handleAircraftChange() {
         elements.orientationSelect.value = savedBulk.orientation;
       }
     }
+    // 【F-8】一括の復元でも、様式1では横に固定し直す。
+    syncOrientationLock();
     updateGenerateButton();
     await refreshBulkSkipNotice();
     return;
   }
   updateGenerateButton();
+  if (currentForm() === "1") await refreshForm1Notice();
 }
 
 async function handleFormChange() {
@@ -718,9 +967,12 @@ async function handleFormChange() {
   } else {
     elements.orientationSelect.value = defaultOrientation(form);
   }
-  if (form === "3") {
+  // 【F-8】復元した向きが縦でも、様式1では横に固定し直す。
+  syncOrientationLock();
+  if (form === "3" || form === "1") {
     updateGenerateButton();
     if (isBulkSelected()) await refreshBulkSkipNotice();
+    else if (form === "1") await refreshForm1Notice();
   } else {
     await loadInspectionOptions();
   }
@@ -729,6 +981,7 @@ async function handleFormChange() {
 async function handlePeriodChange() {
   invalidateFile();
   if (isBulkSelected()) await refreshBulkSkipNotice();
+  else if (currentForm() === "1") await refreshForm1Notice();
 }
 
 // ---------------------------------------------------------------------------
@@ -767,7 +1020,9 @@ async function initConditions() {
   // 初期の様式：クエリ → 前回条件 → 様式2。
   let initialForm = "2";
   if (queryForm === "3") initialForm = "3";
+  else if (queryForm === "1") initialForm = "1";
   else if (savedSingle?.form === "3") initialForm = "3";
+  else if (savedSingle?.form === "1") initialForm = "1";
   elements.formSelect.value = initialForm;
 
   // 向き：その様式で前回使った向き → 様式のデフォルト。
@@ -789,15 +1044,16 @@ async function initConditions() {
     elements.aircraftSelect.value = savedSingle.aircraftId;
   }
 
-  // 期間の復元（様式3の単体条件が保存されている場合のみ）。
-  if (initialForm === "3" && savedSingle?.form === "3") {
+  // 期間の復元（様式1・3の単体条件が保存されている場合のみ）。
+  if (initialForm === savedSingle?.form && (initialForm === "3" || initialForm === "1")) {
     elements.startDate.value = savedSingle.startDate || "";
     elements.endDate.value = savedSingle.endDate || "";
   }
 
-  if (initialForm === "3") {
+  if (initialForm === "3" || initialForm === "1") {
     updateGenerateButton();
     if (isBulkSelected()) await refreshBulkSkipNotice();
+    else if (initialForm === "1") await refreshForm1Notice();
   } else {
     await loadInspectionOptions();
   }

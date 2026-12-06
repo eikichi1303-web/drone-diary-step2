@@ -1,5 +1,5 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
-import { calculateAircraftTotalFlightMinutes, calculateAircraftTotalFlightMinutesAsOf, isCountableCompletedFlight } from "./flightTime.js";
+import { calculateAircraftTotalFlightMinutes, calculateAircraftTotalFlightMinutesAsOf, isCountableCompletedFlight, computeSavedTotals } from "./flightTime.js";
 const $ = id => document.getElementById(id);
 let db;
 let editStartedUpdatedAt = "";
@@ -2012,6 +2012,33 @@ async function saveAircraft(event) {
       }
       tx.objectStore("editHistories").add(history);
       tx.objectStore("aircraft").put(updated);
+      // 初期総飛行時間が変わった場合のみ、様式1の総飛行時間「保存値」の
+      // チェーン書き戻しを行う（同じトランザクション内。更新後の初期値を
+      // 土台にする。スナップショット再取得とは対象項目が異なるため独立に
+      // 行う）。書き戻しでは対象記録の updatedAt・revision を変えず、
+      // editHistories も書かない（flights.js の writeBackSavedTotals と同じ規則）。
+      if (initialTotalChanged) {
+        // 【F-6】書き戻しの例外時はトランザクションを abort してから
+        // 例外を伝える（機体保存だけが単独でコミットされないように。
+        // flights.js の writeBackSavedTotalsOrAbort と同じ規則）。
+        try {
+          const flightStoreForChain = tx.objectStore("flightRecords");
+          const chainRecords = await requestResult(
+            flightStoreForChain.index("aircraftId").getAll(IDBKeyRange.only(id))
+          );
+          const totals = computeSavedTotals(updated, chainRecords);
+          for (const chainRecord of chainRecords) {
+            if (!totals.has(chainRecord.id)) continue;
+            const value = totals.get(chainRecord.id);
+            if (chainRecord.totalFlightMinutesAtCompletion !== value) {
+              flightStoreForChain.put({ ...chainRecord, totalFlightMinutesAtCompletion: value });
+            }
+          }
+        } catch (error) {
+          try { tx.abort(); } catch (_) {}
+          throw error;
+        }
+      }
       // 同じ機体を参照する完了記録のスナップショットを、同一トランザクション内で再取得する。
       const flightStore = tx.objectStore("flightRecords");
       const historyStore = tx.objectStore("editHistories");
@@ -2226,8 +2253,9 @@ async function handleEditQuery() {
   const params = new URLSearchParams(location.search);
   const editInspectionId = params.get("editInspection");
   const editMaintenanceId = params.get("editMaintenance");
+  const editDefectId = params.get("editDefect");
   const editAircraftId = params.get("editAircraft");
-  if (!editInspectionId && !editMaintenanceId && !editAircraftId) return;
+  if (!editInspectionId && !editMaintenanceId && !editDefectId && !editAircraftId) return;
   // 編集画面を開いた（または対象が無かった）後はクエリを取り除く。
   // 編集の途中で再読み込みしても、編集画面が開き直さないようにするため。
   const clearEditQuery = () => history.replaceState(null, "", location.pathname);
@@ -2255,6 +2283,18 @@ async function handleEditQuery() {
       if (!aircraft) { clearEditQuery(); return; }
       await beginEdit(aircraft);
       await openInspectionEditForm(inspection);
+      clearEditQuery();
+    } else if (editDefectId) {
+      const tx = db.transaction(["defects"], "readonly");
+      const defect = await requestResult(tx.objectStore("defects").get(editDefectId));
+      await transactionDone(tx);
+      if (!defect) { clearEditQuery(); return; }
+      const aircraftTx = db.transaction(["aircraft"], "readonly");
+      const aircraft = await requestResult(aircraftTx.objectStore("aircraft").get(defect.aircraftId));
+      await transactionDone(aircraftTx);
+      if (!aircraft) { clearEditQuery(); return; }
+      await beginEdit(aircraft);
+      await openDefectEditForm(defect);
       clearEditQuery();
     } else if (editAircraftId) {
       const tx = db.transaction(["aircraft"], "readonly");

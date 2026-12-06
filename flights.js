@@ -8,7 +8,8 @@ import {
   isValidFlightMinutes,
   getMaximumAllowedFlightMinutes,
   isCountableCompletedFlight,
-  getFlightMinutesForRecord
+  getFlightMinutesForRecord,
+  computeSavedTotals
 } from "./flightTime.js";
 const $ = id => document.getElementById(id);
 let db;
@@ -1514,6 +1515,38 @@ function isUnchangedCompletedFlight(currentRecord, candidateRecord) {
   }
   return true;
 }
+// 様式1の総飛行時間「保存値」のチェーン書き戻し（仕様 12044 4-3・
+// 2026-12-05 追補の案B）。呼び出し側の既存トランザクション内で、
+// 対象機体の全記録から保存値を離陸順に計算し直し、値が変わる記録
+// だけを書き戻す。書き戻しでは対象記録の updatedAt・revision を
+// 変えず、editHistories も書かない（確定事項2）。
+async function writeBackSavedTotals(tx, aircraft) {
+  if (!aircraft) return;
+  const flightStore = tx.objectStore("flightRecords");
+  const records = await requestResult(
+    flightStore.index("aircraftId").getAll(IDBKeyRange.only(aircraft.id))
+  );
+  const totals = computeSavedTotals(aircraft, records);
+  for (const record of records) {
+    if (!totals.has(record.id)) continue;
+    const value = totals.get(record.id);
+    if (record.totalFlightMinutesAtCompletion !== value) {
+      flightStore.put({ ...record, totalFlightMinutesAtCompletion: value });
+    }
+  }
+}
+// 【F-6】書き戻しの例外時は、例外を伝える前にトランザクションを
+// abort する。abort しないまま呼び出し側の catch が完了待ち（done）を
+// await すると、その間に本体の保存（完了化・修正・取消）だけが
+// コミットされ、保存値チェーンとずれた状態が残り得るため。
+async function writeBackSavedTotalsOrAbort(tx, aircraft) {
+  try {
+    await writeBackSavedTotals(tx, aircraft);
+  } catch (error) {
+    try { tx.abort(); } catch (_) {}
+    throw error;
+  }
+}
 async function saveCompletedFlight() {
   if (flightActionInProgress) return;
   const id = $("flightId").value;
@@ -1655,6 +1688,16 @@ async function saveCompletedFlight() {
     };
     historyStore.add(historyRecord);
     flightStore.put(candidate);
+    // 保存値のチェーン書き戻し（同じトランザクション内）。機体が
+    // 変更された場合は変更前・変更後の両機体を対象にする。
+    const newAircraftForChain = aircraftChanged
+      ? nextAircraftRecord
+      : await requestResult(aircraftStore.get(candidate.aircraftId));
+    await writeBackSavedTotalsOrAbort(tx, newAircraftForChain);
+    if (aircraftChanged) {
+      const oldAircraftForChain = await requestResult(aircraftStore.get(current.aircraftId));
+      await writeBackSavedTotalsOrAbort(tx, oldAircraftForChain);
+    }
     await done;
     await renderFlights();
     closeEditor();
@@ -1757,6 +1800,9 @@ async function completeFlight() {
     };
     // cancelledAt / cancelReason は current の値をそのまま維持する。
     flightStore.put(updated);
+    // 保存値のチェーン書き戻し（同じトランザクション内。完了した
+    // 記録自身の保存値もこの手順で揃える）。
+    await writeBackSavedTotalsOrAbort(tx, aircraft);
     await done;
     await renderFlights();
     closeEditor();
@@ -2309,7 +2355,9 @@ async function executeFlightCancellation() {
   let done;
   let handledConflict = false;
   try {
-    const tx = db.transaction(["flightRecords", "editHistories"], "readwrite");
+    // 保存値のチェーン書き戻しに機体マスター（初期総飛行時間）が要るため、
+    // このトランザクションは aircraft ストアも含む（読み取りのみで使う）。
+    const tx = db.transaction(["flightRecords", "editHistories", "aircraft"], "readwrite");
     let failureReason = "";
     done = createTransactionWaiter(tx, () => failureReason);
     const flightStore = tx.objectStore("flightRecords");
@@ -2367,6 +2415,13 @@ async function executeFlightCancellation() {
     };
     historyStore.add(historyRecord);
     flightStore.put(cancelledRecord);
+    // 保存値のチェーン書き戻し（同じトランザクション内）。取り消した
+    // 記録自身は数えられる完了記録から外れるため対象外となり、その
+    // 保存値は変更されない。
+    const aircraftForChain = await requestResult(
+      tx.objectStore("aircraft").get(current.aircraftId)
+    );
+    await writeBackSavedTotalsOrAbort(tx, aircraftForChain);
     await done;
     await renderFlights();
     closeEditor();
@@ -2402,12 +2457,34 @@ async function deleteFlight(record) {
     $("dbStatus").textContent = error.message || "削除に失敗しました。";
   }
 }
+// 欠字パネルからの導線の受け口（様式1の欠字検査で追加）。
+// aircraft.js の handleEditQuery と同じ型で ?editFlight=<飛行記録ID> を
+// 受け、対象記録の編集画面を既存の編集開始の仕組み（beginEdit）で開く。
+async function handleEditFlightQuery() {
+  const params = new URLSearchParams(location.search);
+  const editFlightId = params.get("editFlight");
+  if (!editFlightId) return;
+  // 編集画面を開いた（または対象が無かった）後はクエリを取り除く。
+  const clearEditQuery = () => history.replaceState(null, "", location.pathname);
+  try {
+    const tx = db.transaction(["flightRecords"], "readonly");
+    const record = await requestResult(tx.objectStore("flightRecords").get(editFlightId));
+    await transactionDone(tx);
+    if (!record) { clearEditQuery(); return; }
+    await beginEdit(record);
+    clearEditQuery();
+  } catch (error) {
+    console.error(error);
+    // 受け口の処理に失敗しても、通常表示は妨げない。
+  }
+}
 async function initialize() {
   try {
     db = await openStep2Database();
     $("dbStatus").textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
     await loadAircraftAndPilots();
     await renderFlights();
+    await handleEditFlightQuery();
   } catch (error) {
     $("dbStatus").textContent = `準備エラー：${error.message}`;
     $("newFlightButton").disabled = true;

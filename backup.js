@@ -167,6 +167,7 @@ const FIELD_SPECS = {
     landingLocation: { type: "string" },
     landingAt: { type: "string" },
     flightMinutes: { type: "number", nullable: true },
+    totalFlightMinutesAtCompletion: { type: "number", nullable: true },
     manuallyAdjusted: { type: "boolean" },
     safetyIssue: { type: "string" },
     safetyDetails: { type: "string" },
