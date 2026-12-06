@@ -381,6 +381,10 @@ const FORM3_COLUMN_LABELS = ["実施年月日", "総飛行時間", "内容", "�
 const FORM3_FOOTNOTE =
   "※ 総飛行時間は、未認証機については実施時点の総飛行時間、認証機については前回の機体認証に伴う点検整備以降の総飛行時間をいいます。";
 
+// 表の締め行の文字列（永吉さん決定 2026-12-06：帳簿式の「〆」をやめ、
+// 公的な記録になる文書として「以下余白」で締める）。
+const FORM3_CLOSING_TEXT = "――― 以下余白 ―――";
+
 // 様式3（単体は1要素の配列として渡す）全体の欠字を
 // [{ recordLabel, fieldLabel, char, linkKind, recordId, aircraftId }] で返す。
 // linkKind は "maintenance"（整備記録側）／"aircraft"（機体ヘッダ側）。
@@ -401,7 +405,7 @@ export function checkGlyphsForForm3Groups(groups) {
     }
   };
 
-  // 固定文字列（タイトル・列見出し・脚注・〆）は文書全体で一度だけ走査し、
+  // 固定文字列（タイトル・列見出し・脚注・以下余白）は文書全体で一度だけ走査し、
   // 先頭グループの先頭記録に帰属させる（生成は対象記録が1件以上ある
   // 状態でのみ欠字検査まで進むため、その前提でよい）。
   const firstGroup = groups?.[0];
@@ -415,7 +419,7 @@ export function checkGlyphsForForm3Groups(groups) {
       scan(label, firstLabel, label, "maintenance", firstRecord.id, firstAircraftId);
     }
     scan(FORM3_FOOTNOTE, firstLabel, "脚注", "maintenance", firstRecord.id, firstAircraftId);
-    scan("〆", firstLabel, "〆", "maintenance", firstRecord.id, firstAircraftId);
+    scan(FORM3_CLOSING_TEXT, firstLabel, "以下余白", "maintenance", firstRecord.id, firstAircraftId);
   }
 
   for (const group of groups ?? []) {
@@ -668,14 +672,17 @@ function buildForm3FootnoteNode(tx) {
 // 整備記録の表。groupLabel がある場合（一括）は、繰り返し見出しの
 // 1行目に「様式3 点検整備記録｜{登録記号}」の束ね行を置く
 // （headerRows: 2。計画 7-5 (c)）。
-// 最後に〆行（空行＋「〆」の行）を付ける（仕様 4-2）。
+// 最後に締め行（空行＋「以下余白」の行）を付ける（仕様 4-2 の〆行を
+// 永吉さん決定 2026-12-06 で変更：帳簿式の「〆」をやめ、公的な
+// 記録として「以下余白」で締める）。
 // options.footnoteRow（一括のみ）：※脚注を表の最終行として入れる。
 // 脚注を独立ノードで後に置くと、表がページ末尾で終わった場合に
 // 脚注だけが次のページに送られ、機体の見出しの無いページになり
 // うる。表の行にすれば、改ページ時は繰り返し見出しと一緒に
 // 移動するため、脚注が単独ページに取り残されない。脚注行は
-// 罫線を持たない（セルの border で全辺を消し、直前の〆行の
-// 下辺も消して、表の外の注記として見せる）。
+// 罫線を持たない（セルの border で全辺を消す）。締め行の下辺は
+// 消さないので、一括でも表が下辺で閉じ、脚注は線の下に付く
+// （単体と同じ見た目）。
 function buildForm3RecordsTable(records, tx, groupLabel, options = {}) {
   const footnoteRow = options.footnoteRow === true;
   const body = [];
@@ -704,17 +711,12 @@ function buildForm3RecordsTable(records, tx, groupLabel, options = {}) {
   }
   const emptyRow = FORM3_COLUMN_LABELS.map(() => ({ text: "", fontSize: 9 }));
   body.push(emptyRow);
-  const shimeCells = [
-    { text: tx("〆"), fontSize: 9 },
-    ...FORM3_COLUMN_LABELS.slice(1).map(() => ({ text: "", fontSize: 9 }))
-  ];
-  if (footnoteRow) {
-    // 〆行の下辺を消す（脚注行の上辺と共有される罫線のため）。
-    for (const cell of shimeCells) {
-      cell.border = [true, true, true, false];
-    }
-  }
-  body.push(shimeCells);
+  // 締め行：全幅1セルに「以下余白」を中央寄せで置く。罫線は通常どおり
+  // 全辺あり（単体・一括とも下辺を消さない）。
+  body.push([
+    { text: tx(FORM3_CLOSING_TEXT), colSpan: 7, alignment: "center", fontSize: 9 },
+    {}, {}, {}, {}, {}, {}
+  ]);
   if (footnoteRow) {
     body.push([
       {
