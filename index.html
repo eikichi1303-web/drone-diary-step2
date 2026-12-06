@@ -53,7 +53,7 @@
           <label>機体名・呼称 <span class="required">必須</span>
             <input id="name" type="text" required maxlength="120">
           </label>
-          <label>登録記号 <span class="required">必須</span>
+          <label>登録記号（試験飛行は届出番号） <span class="required">必須</span>
             <input id="registrationMark" type="text" required maxlength="120">
           </label>
           <label>種類
@@ -240,7 +240,7 @@
             <label>使用する機体
               <select id="aircraftMaintenanceAircraftSelect"></select>
             </label>
-            <label>実施年月日
+            <label>実施年月日（作業開始日）
               <input id="aircraftMaintenanceDateInput" type="date">
             </label>
             <label>実施場所
@@ -256,9 +256,18 @@
           <label class="full-width">実施理由
             <textarea id="aircraftMaintenanceReasonInput" rows="2" maxlength="1000"></textarea>
           </label>
-          <label class="full-width">総飛行時間（実施時点）
-            <input id="aircraftMaintenanceTotalDisplay" type="text" readonly>
-          </label>
+          <fieldset class="hours-field full-width">
+            <legend>総飛行時間（実施時点）</legend>
+            <div class="hours-inputs">
+              <label>時間
+                <input id="aircraftMaintenanceTotalHours" type="number" min="0" step="1">
+              </label>
+              <label>分
+                <input id="aircraftMaintenanceTotalMinutes" type="number" min="0" max="59" step="1">
+              </label>
+            </div>
+            <small>認証機では、総飛行時間は前回の機体認証検査のための点検整備以降の累積です。自動算出と異なる場合は、実際の値を入力してください。</small>
+          </fieldset>
           <label class="full-width">備考
             <textarea id="aircraftMaintenanceRemarksInput" rows="2" maxlength="1000"></textarea>
           </label>

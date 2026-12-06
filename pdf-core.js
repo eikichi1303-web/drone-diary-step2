@@ -30,7 +30,7 @@ export const INSPECTION_ITEMS = [
   { key: "item6", name: "電源系統", focus: "機体及び操縦装置の電源の健全性" },
   { key: "item7", name: "自動制御系統", focus: "飛行制御装置の健全性" },
   { key: "item8", name: "操縦装置", focus: "外観、スティックの健全性、スイッチの健全性" },
-  { key: "item9", name: "バッテリー・燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
+  { key: "item9", name: "バッテリー、燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
 ];
 
 // 機体ヘッダの8項目（ラベルは 12025 で承認済みの項目名）。
@@ -256,6 +256,18 @@ export function formatFlightMinutes(minutes) {
   const value = Number(minutes);
   if (Number.isNaN(value)) return "";
   return `${Math.floor(value / 60)}時間${value % 60}分`;
+}
+
+// 様式1専用の時間表示（H:MM）。公式ひな形の表記に寄せたもので、
+// 時は先行ゼロなし・分は2桁ゼロ詰め（3→「0:03」、573→「9:33」、
+// 6000→「100:00」）。様式1の「飛行時間」「総飛行時間」列でのみ使う
+// （様式3とアプリ画面は「X時間Y分」のまま）。欠損値の扱いは
+// formatFlightMinutes と同じ（空欄）。
+export function formatFlightMinutesHMM(minutes) {
+  if (minutes === undefined || minutes === null) return "";
+  const value = Number(minutes);
+  if (Number.isNaN(value)) return "";
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
 // 出力日時（JST）を "YYYY/M/D HH:MM" 形式にする。
@@ -631,7 +643,7 @@ export function buildForm2DocDefinition(data, options = {}) {
       },
       {
         table: {
-          // 項目名（最長「バッテリー・燃料」）と結果（「該当なし」）が
+          // 項目名（最長「バッテリー、燃料」）と結果（「該当なし」）が
           // 9pt で折り返さない幅にする（縦・横とも生成PDFで確認済み）。
           widths: [82, "*", 54, 110],
           headerRows: 1,
@@ -1155,6 +1167,11 @@ const FORM1_DEFECT_COLUMN_LABELS = ["発生年月日", "不具合事項", "処�
 // 表の締め行の文字列（様式3と同じ文字列・体裁。永吉さん決定 2026-12-06）。
 const FORM1_CLOSING_TEXT = "――― 以下余白 ―――";
 
+// 起算行の案文言（工程16・変更2）。機体の初期総飛行時間がある場合に
+// 飛行記録の表の先頭へ置く行の「飛行の概要」欄の文字列。実機確認で
+// 本人が最終判断する前提の案であり、変更はこの1か所で済むようにする。
+const FORM1_STARTING_POINT_TEXT = "総飛行時間の起算（記録開始時点）";
+
 // 飛行の概要セルの文字列：「項目名：値」を改行区切りで並べ、空の項目は
 // 見出しごと省く。保存値「該当なし」は表明としてそのまま出す（計画 論点I）。
 function buildOverviewText(record) {
@@ -1244,6 +1261,7 @@ export function checkGlyphsForForm1Groups(groups) {
       scan(columnLabel, label, columnLabel, linkKind, recordId, aircraftId);
     }
     scan(FORM1_CLOSING_TEXT, label, "以下余白", linkKind, recordId, aircraftId);
+    scan(FORM1_STARTING_POINT_TEXT, label, "飛行の概要", linkKind, recordId, aircraftId);
   }
 
   for (const group of groups ?? []) {
@@ -1257,6 +1275,11 @@ export function checkGlyphsForForm1Groups(groups) {
     }
     // 2ページ目以降のヘッダ・一括の繰り返し見出し行・ファイル名に使う表示名
     scan(resolveRegistrationLabel(header), aircraftLabel, "登録記号", "aircraft", "", aircraft.id);
+    // 起算行の初期値（H:MM 表示文字列）。初期値がある機体だけが対象。
+    const initialMinutes = Number(aircraft?.initialTotalFlightMinutes);
+    if (Number.isFinite(initialMinutes) && initialMinutes > 0) {
+      scan(formatFlightMinutesHMM(initialMinutes), aircraftLabel, "総飛行時間", "aircraft", "", aircraft.id);
+    }
 
     for (const record of records ?? []) {
       const recordLabel = `飛行記録（${formatDateJP(getJstDateString(record.takeoffAt))}）`;
@@ -1268,9 +1291,9 @@ export function checkGlyphsForForm1Groups(groups) {
       scan(formatJstTime(record.takeoffAt), recordLabel, "離陸時刻", "flight", record.id, aircraft.id);
       scan(record.landingLocation, recordLabel, "着陸場所", "flight", record.id, aircraft.id);
       scan(formatJstLanding(record.takeoffAt, record.landingAt), recordLabel, "着陸時刻", "flight", record.id, aircraft.id);
-      // 飛行時間・総飛行時間は表示文字列（「X時間Y分」）も走査対象に含める。
-      scan(formatFlightMinutes(getFlightMinutesForRecord(record)), recordLabel, "飛行時間", "flight", record.id, aircraft.id);
-      scan(formatFlightMinutes(record.totalFlightMinutesAtCompletion), recordLabel, "総飛行時間", "flight", record.id, aircraft.id);
+      // 飛行時間・総飛行時間は表示文字列（H:MM）も走査対象に含める。
+      scan(formatFlightMinutesHMM(getFlightMinutesForRecord(record)), recordLabel, "飛行時間", "flight", record.id, aircraft.id);
+      scan(formatFlightMinutesHMM(record.totalFlightMinutesAtCompletion), recordLabel, "総飛行時間", "flight", record.id, aircraft.id);
       scan(record.pilotSnapshot?.name, recordLabel, "操縦者", "flight", record.id, aircraft.id);
       if (record.pilotSnapshot?.hasLicense) {
         scan(record.pilotSnapshot?.licenseNumber, recordLabel, "操縦者", "flight", record.id, aircraft.id);
@@ -1322,7 +1345,11 @@ function buildForm1TitleNode(tx, pageBreakBefore) {
 // 1行目に「様式1 飛行日誌｜{登録記号}」の束ね行を置く（headerRows: 2）。
 // 末尾に締め行（空行＋「以下余白」の行）を付ける（様式3と同じ
 // 文字列・体裁：全列を束ねる colSpan・中央寄せ・罫線は全辺あり）。
-function buildForm1FlightsTable(records, tx, groupLabel) {
+// initialTotalFlightMinutes が 0 より大きい場合は、見出しの直後に
+// 起算行を置く（工程16・変更2）：総飛行時間の列に初期値（H:MM）、
+// 飛行の概要の列に起算の文言を出し、他の列は空欄。期間指定で
+// 先頭の記録が省かれても累計の起点が分かるよう常に出す。
+function buildForm1FlightsTable(records, tx, groupLabel, initialTotalFlightMinutes) {
   const body = [];
   let headerRows = 1;
   if (groupLabel) {
@@ -1335,6 +1362,21 @@ function buildForm1FlightsTable(records, tx, groupLabel) {
   body.push(FORM1_COLUMN_LABELS.map(label => ({
     text: label, bold: true, fillColor: HEADER_FILL, fontSize: 8.5
   })));
+  const initialValue = Number(initialTotalFlightMinutes);
+  if (Number.isFinite(initialValue) && initialValue > 0) {
+    body.push([
+      { text: "", fontSize: 9 },
+      { text: tx(FORM1_STARTING_POINT_TEXT), fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: tx(formatFlightMinutesHMM(initialValue)), fontSize: 9 },
+      { text: "", fontSize: 9 },
+      { text: "", fontSize: 9 }
+    ]);
+  }
   for (const record of records) {
     body.push([
       { text: tx(formatJstDateSlash(record.takeoffAt)), fontSize: 9 },
@@ -1343,9 +1385,9 @@ function buildForm1FlightsTable(records, tx, groupLabel) {
       { text: tx(formatJstTime(record.takeoffAt)), fontSize: 9 },
       { text: tx(record.landingLocation), fontSize: 9 },
       { text: tx(formatJstLanding(record.takeoffAt, record.landingAt)), fontSize: 9 },
-      { text: tx(formatFlightMinutes(getFlightMinutesForRecord(record))), fontSize: 9 },
+      { text: tx(formatFlightMinutesHMM(getFlightMinutesForRecord(record))), fontSize: 9 },
       // 総飛行時間は保存値をそのまま表示する（再計算しない）。
-      { text: tx(formatFlightMinutes(record.totalFlightMinutesAtCompletion)), fontSize: 9 },
+      { text: tx(formatFlightMinutesHMM(record.totalFlightMinutesAtCompletion)), fontSize: 9 },
       { text: tx(buildPilotText(record)), fontSize: 9 },
       { text: tx(buildSafetyText(record)), fontSize: 9 }
     ]);
@@ -1447,7 +1489,7 @@ export function buildForm1DocDefinition(data, options = {}) {
   // 飛行記録の表は、飛行記録が1件以上ある場合のみ出す（0件・不具合
   // のみの場合は不具合の欄だけの文書になる。仕様 決定事項7）。
   if ((records ?? []).length > 0) {
-    content.push(buildForm1FlightsTable(records, tx, null));
+    content.push(buildForm1FlightsTable(records, tx, null, aircraft?.initialTotalFlightMinutes));
   }
   content.push(...buildForm1DefectsSection(defects, tx, null));
 
@@ -1478,7 +1520,7 @@ export function buildBulkForm1DocDefinition(groups, options = {}) {
     content.push(buildForm1TitleNode(tx, index > 0));
     content.push(buildAircraftHeaderTable(header, tx));
     if ((group.records ?? []).length > 0) {
-      content.push(buildForm1FlightsTable(group.records, tx, groupLabel));
+      content.push(buildForm1FlightsTable(group.records, tx, groupLabel, group.aircraft?.initialTotalFlightMinutes));
     }
     content.push(...buildForm1DefectsSection(group.defects, tx, groupLabel));
   });

@@ -34,9 +34,27 @@ const INSPECTION_ITEMS = [
   { key: "item6", name: "電源系統", focus: "機体及び操縦装置の電源の健全性" },
   { key: "item7", name: "自動制御系統", focus: "飛行制御装置の健全性" },
   { key: "item8", name: "操縦装置", focus: "外観、スティックの健全性、スイッチの健全性" },
-  { key: "item9", name: "バッテリー・燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
+  { key: "item9", name: "バッテリー、燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
 ];
 const INSPECTION_RESULTS = ["正常", "異常", "該当なし"];
+// 工程16・変更5の案文言（flights.js の同名定数と同じ文言。実機確認で
+// 本人が最終判断する前提で、変更は各ファイルのこの定数で済ませる）。
+const DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT = "処置が入力されていますが、確認者が空欄です。このまま保存しますか。";
+// 変更5の確認：処置年月日または処置内容が入力されていて確認者が
+// 空欄なら確認を出し、キャンセルされたら false を返す。
+function checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy) {
+  if ((rawActionDate || trimmedActionDesc) && !trimmedConfirmedBy) {
+    if (!window.confirm(DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT)) return false;
+  }
+  return true;
+}
+// 工程16・変更3：整備の総飛行時間を手動で書き換えたかどうか。
+// フォームを開くときの初期表示では false に戻り、利用者が時間・
+// 分の入力欄を触ると true になる。true の間は日付・機体の変更で
+// 再計算値を表示し直さない（修正ラウンド）。保存時は true の場合
+// だけ入力値を採用し、それ以外は従来どおり自動算出する。ただし
+// 時間・分が両方空欄のときは未入力として扱う（修正ラウンド）。
+let maintenanceTotalManuallyEdited = false;
 function uuidV4() {
   if (crypto.randomUUID) return crypto.randomUUID();
   if (!crypto.getRandomValues) throw new Error("安全なIDを生成できません。このブラウザでは登録できません。");
@@ -512,6 +530,8 @@ async function saveAircraftDefect() {
         return;
       }
       const trimmedConfirmedBy = rawConfirmedBy.trim();
+      // 工程16・変更5：処置あり＋確認者空欄なら確認する。
+      if (!checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy)) return;
       const now = new Date().toISOString();
       const newDefect = {
         id: uuidV4(),
@@ -596,6 +616,8 @@ async function saveAircraftDefect() {
       return;
     }
     const trimmedConfirmedBy = rawConfirmedBy.trim();
+    // 工程16・変更5：処置あり＋確認者空欄なら確認する。
+    if (!checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy)) return;
     const tx = db.transaction(["defects", "editHistories", "aircraft", "flightRecords"], "readwrite");
     let failureReason = "";
     let isDeletedConflict = false;
@@ -1307,9 +1329,7 @@ function hideMaintenanceEditor() {
     $("aircraftMaintenanceReasonInput").value = "";
     $("aircraftMaintenanceReasonInput").disabled = false;
   }
-  if ($("aircraftMaintenanceTotalDisplay")) {
-    $("aircraftMaintenanceTotalDisplay").value = "";
-  }
+  setMaintenanceTotalInputs(null);
   if ($("aircraftMaintenanceRemarksInput")) {
     $("aircraftMaintenanceRemarksInput").value = "";
     $("aircraftMaintenanceRemarksInput").disabled = false;
@@ -1337,13 +1357,66 @@ function resetMaintenanceSection() {
     $("aircraftMaintenanceRegisterButton").disabled = false;
   }
 }
+// 工程16・変更3：総飛行時間の入力欄（時間・分）へ値を入れる。
+// 自動算出・凍結値の初期表示はすべてここを通り、手動編集フラグを
+// 戻す（表示し直した値は「未入力」として扱い、保存時は自動算出
+// または凍結値が使われる）。minutes が null のときは空欄にする。
+function setMaintenanceTotalInputs(minutes) {
+  maintenanceTotalManuallyEdited = false;
+  const hoursEl = $("aircraftMaintenanceTotalHours");
+  const minutesEl = $("aircraftMaintenanceTotalMinutes");
+  if (!hoursEl || !minutesEl) return;
+  const value = Number(minutes);
+  if (minutes === null || minutes === undefined || !Number.isFinite(value)) {
+    hoursEl.value = "";
+    minutesEl.value = "";
+    return;
+  }
+  hoursEl.value = String(Math.floor(value / 60));
+  minutesEl.value = String(value % 60);
+}
+// 工程16・変更3：手動入力された総飛行時間（時間・分）を検証して
+// 分に直す。エラーメッセージは機体フォームの総飛行時間と同じ
+// 既存文言を使う。
+function parseMaintenanceTotalInputs() {
+  const hoursRaw = $("aircraftMaintenanceTotalHours") ? $("aircraftMaintenanceTotalHours").value : "";
+  const minutesRaw = $("aircraftMaintenanceTotalMinutes") ? $("aircraftMaintenanceTotalMinutes").value : "";
+  if (hoursRaw === "" || minutesRaw === "") {
+    return { ok: false, message: "総飛行時間の時間と分を入力してください。" };
+  }
+  const hours = Number(hoursRaw);
+  const minutes = Number(minutesRaw);
+  if (!Number.isSafeInteger(hours) || hours < 0) {
+    return { ok: false, message: "時間は0以上の整数で入力してください。" };
+  }
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+    return { ok: false, message: "分は0〜59で入力してください。" };
+  }
+  return { ok: true, minutes: hours * 60 + minutes };
+}
+// 工程16・変更3（修正ラウンド）：総飛行時間の時間・分が両方とも
+// 空欄かどうか。両方空欄のときは「未入力」として扱い、手動編集
+// フラグが立っていても保存時は従来どおり自動算出（新規）／
+// 凍結・再計算（編集）の扱いにする。片方だけ空欄のときは従来
+// どおり parseMaintenanceTotalInputs が入力を促す。
+function maintenanceTotalInputsBothBlank() {
+  const hoursRaw = $("aircraftMaintenanceTotalHours") ? $("aircraftMaintenanceTotalHours").value : "";
+  const minutesRaw = $("aircraftMaintenanceTotalMinutes") ? $("aircraftMaintenanceTotalMinutes").value : "";
+  return hoursRaw === "" && minutesRaw === "";
+}
 async function updateMaintenanceTotalDisplay() {
-  const display = $("aircraftMaintenanceTotalDisplay");
-  if (!display) return;
+  // 工程16・変更3（修正ラウンド）：総飛行時間を手動で書き換えた後は、
+  // 日付・機体の変更で再計算値を表示し直さない。入力値も手動編集
+  // フラグもそのまま保つ（黙って上書きしないため）。フォームを
+  // 開く経路は setMaintenanceTotalInputs でフラグを戻してから
+  // ここを呼ぶので、初期表示には影響しない。
+  if (maintenanceTotalManuallyEdited) return;
+  const hoursEl = $("aircraftMaintenanceTotalHours");
+  if (!hoursEl) return;
   const aircraftId = maintenanceFixedAircraftId || ($("aircraftMaintenanceAircraftSelect") ? $("aircraftMaintenanceAircraftSelect").value : "");
   const dateStr = $("aircraftMaintenanceDateInput") ? $("aircraftMaintenanceDateInput").value : "";
   if (!aircraftId || !dateStr) {
-    display.value = "";
+    setMaintenanceTotalInputs(null);
     return;
   }
   // 編集時は、日付・機体が元と異なる場合だけ再計算値を表示し、どちらも同じなら凍結値を表示する。
@@ -1353,19 +1426,22 @@ async function updateMaintenanceTotalDisplay() {
     const editingRecord = await requestResult(editTx.objectStore("maintenances").get(maintenanceEditingId));
     await transactionDone(editTx);
     if (editingRecord) {
-      display.value = formatMinutes(editingRecord.totalFlightMinutes);
+      setMaintenanceTotalInputs(editingRecord.totalFlightMinutes);
       return;
     }
   }
   const tx = db.transaction(["aircraft", "flightRecords"], "readonly");
   const aircraft = await requestResult(tx.objectStore("aircraft").get(aircraftId));
   if (!aircraft) {
-    display.value = "";
+    setMaintenanceTotalInputs(null);
     return;
   }
   const flights = await requestResult(tx.objectStore("flightRecords").index("aircraftId").getAll(aircraftId));
   await transactionDone(tx);
-  display.value = formatMinutes(calculateAircraftTotalFlightMinutesAsOf(aircraft, flights, dateStr));
+  // 工程16・修正ラウンド（再レビュー指摘）：非同期の再計算が終わる
+  // までの間に手動編集されていたら、入力値を上書きしない。
+  if (maintenanceTotalManuallyEdited) return;
+  setMaintenanceTotalInputs(calculateAircraftTotalFlightMinutesAsOf(aircraft, flights, dateStr));
 }
 async function populateMaintenanceAircraftSelect(selectedAircraftId) {
   const select = $("aircraftMaintenanceAircraftSelect");
@@ -1419,7 +1495,9 @@ async function openMaintenanceCreateForm() {
   $("aircraftMaintenanceContentInput").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceReasonInput").value = "";
   $("aircraftMaintenanceReasonInput").disabled = maintenanceActionInProgress;
-  if ($("aircraftMaintenanceTotalDisplay")) $("aircraftMaintenanceTotalDisplay").value = "";
+  setMaintenanceTotalInputs(null);
+  if ($("aircraftMaintenanceTotalHours")) $("aircraftMaintenanceTotalHours").disabled = maintenanceActionInProgress;
+  if ($("aircraftMaintenanceTotalMinutes")) $("aircraftMaintenanceTotalMinutes").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceRemarksInput").value = "";
   $("aircraftMaintenanceRemarksInput").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceEditor").hidden = false;
@@ -1469,9 +1547,9 @@ async function openMaintenanceEditForm(maintenanceRecord) {
   $("aircraftMaintenanceContentInput").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceReasonInput").value = latestMaintenance.reason ?? "";
   $("aircraftMaintenanceReasonInput").disabled = maintenanceActionInProgress;
-  if ($("aircraftMaintenanceTotalDisplay")) {
-    $("aircraftMaintenanceTotalDisplay").value = formatMinutes(latestMaintenance.totalFlightMinutes);
-  }
+  setMaintenanceTotalInputs(latestMaintenance.totalFlightMinutes);
+  if ($("aircraftMaintenanceTotalHours")) $("aircraftMaintenanceTotalHours").disabled = maintenanceActionInProgress;
+  if ($("aircraftMaintenanceTotalMinutes")) $("aircraftMaintenanceTotalMinutes").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceRemarksInput").value = latestMaintenance.remarks ?? "";
   $("aircraftMaintenanceRemarksInput").disabled = maintenanceActionInProgress;
   $("aircraftMaintenanceEditor").hidden = false;
@@ -1580,6 +1658,18 @@ async function saveAircraftMaintenance() {
         return;
       }
       const trimmedRemarks = rawRemarks.trim();
+      // 工程16・変更3：総飛行時間を手動で書き換えた場合は入力値を
+      // 採用する（未入力なら従来どおり自動算出）。時間・分が両方
+      // 空欄のときは未入力として扱う（修正ラウンド）。
+      let manualTotalMinutes = null;
+      if (maintenanceTotalManuallyEdited && !maintenanceTotalInputsBothBlank()) {
+        const parsedTotal = parseMaintenanceTotalInputs();
+        if (!parsedTotal.ok) {
+          showMaintenanceMessage(parsedTotal.message, true);
+          return;
+        }
+        manualTotalMinutes = parsedTotal.minutes;
+      }
       const now = new Date().toISOString();
       const tx = db.transaction(["aircraft", "flightRecords", "maintenances"], "readwrite");
       let failureReason = "";
@@ -1595,7 +1685,9 @@ async function saveAircraftMaintenance() {
       const flightRecords = await requestResult(
         tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
       );
-      const totalFlightMinutes = calculateAircraftTotalFlightMinutesAsOf(aircraftRecord, flightRecords, rawDate);
+      const totalFlightMinutes = manualTotalMinutes !== null
+        ? manualTotalMinutes
+        : calculateAircraftTotalFlightMinutesAsOf(aircraftRecord, flightRecords, rawDate);
       const newMaintenance = {
         id: uuidV4(),
         aircraftId,
@@ -1665,6 +1757,19 @@ async function saveAircraftMaintenance() {
       return;
     }
     const trimmedRemarks = rawRemarks.trim();
+    // 工程16・変更3：総飛行時間を手動で書き換えた場合は入力値を
+    // 採用する（未入力なら従来どおり、日付・機体が変わった場合
+    // だけ再計算し、それ以外は凍結値を保つ）。時間・分が両方
+    // 空欄のときは未入力として扱う（修正ラウンド）。
+    let manualTotalMinutes = null;
+    if (maintenanceTotalManuallyEdited && !maintenanceTotalInputsBothBlank()) {
+      const parsedTotal = parseMaintenanceTotalInputs();
+      if (!parsedTotal.ok) {
+        showMaintenanceMessage(parsedTotal.message, true);
+        return;
+      }
+      manualTotalMinutes = parsedTotal.minutes;
+    }
     const tx = db.transaction(["maintenances", "editHistories", "aircraft", "flightRecords"], "readwrite");
     let failureReason = "";
     let isDeletedConflict = false;
@@ -1695,6 +1800,27 @@ async function saveAircraftMaintenance() {
       showMaintenanceMessage(failureReason, true);
       return;
     }
+    // 工程16・変更3：保存する総飛行時間を先に決める。手動入力が
+    // あればその値、日付・機体が変わっていれば再計算、それ以外は
+    // 凍結値のまま。変更なし判定にも総飛行時間を含める（総飛行
+    // 時間だけの書き換えも変更として扱うため）。
+    let totalFlightMinutes = current.totalFlightMinutes;
+    if (manualTotalMinutes !== null) {
+      totalFlightMinutes = manualTotalMinutes;
+    } else if (rawDate !== (current.date || "") || selectedAircraftId !== (current.aircraftId || "")) {
+      const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(selectedAircraftId));
+      if (!aircraftRecord) {
+        failureReason = "対象の機体が見つかりません。";
+        tx.abort();
+        try { await done; } catch (_) {}
+        showMaintenanceMessage(failureReason, true);
+        return;
+      }
+      const flightRecords = await requestResult(
+        tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(selectedAircraftId))
+      );
+      totalFlightMinutes = calculateAircraftTotalFlightMinutesAsOf(aircraftRecord, flightRecords, rawDate);
+    }
     const noChanges =
     (current.aircraftId || "") === selectedAircraftId &&
     (current.date || "") === rawDate &&
@@ -1702,7 +1828,8 @@ async function saveAircraftMaintenance() {
     (current.reason ?? "") === trimmedReason &&
     (current.place ?? "") === trimmedPlace &&
     (current.engineer ?? "") === trimmedEngineer &&
-    (current.remarks ?? "") === trimmedRemarks;
+    (current.remarks ?? "") === trimmedRemarks &&
+    (current.totalFlightMinutes) === totalFlightMinutes;
     if (noChanges) {
       failureReason = "変更箇所がありません。保存・履歴追加・更新日時の変更は行いません。";
       tx.abort();
@@ -1717,21 +1844,6 @@ async function saveAircraftMaintenance() {
       try { await done; } catch (_) {}
       showMaintenanceMessage(failureReason, true);
       return;
-    }
-    let totalFlightMinutes = current.totalFlightMinutes;
-    if (rawDate !== (current.date || "") || selectedAircraftId !== (current.aircraftId || "")) {
-      const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(selectedAircraftId));
-      if (!aircraftRecord) {
-        failureReason = "対象の機体が見つかりません。";
-        tx.abort();
-        try { await done; } catch (_) {}
-        showMaintenanceMessage(failureReason, true);
-        return;
-      }
-      const flightRecords = await requestResult(
-        tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(selectedAircraftId))
-      );
-      totalFlightMinutes = calculateAircraftTotalFlightMinutesAsOf(aircraftRecord, flightRecords, rawDate);
     }
     const now = new Date().toISOString();
     const baseRevision = Number.isFinite(Number(current.revision)) ? Number(current.revision) : 1;
@@ -2384,6 +2496,17 @@ if ($("aircraftMaintenanceDateInput")) {
 }
 if ($("aircraftMaintenanceAircraftSelect")) {
   $("aircraftMaintenanceAircraftSelect").addEventListener("change", updateMaintenanceTotalDisplay);
+}
+// 工程16・変更3：総飛行時間の入力欄を触ったら手動編集として記録する。
+if ($("aircraftMaintenanceTotalHours")) {
+  $("aircraftMaintenanceTotalHours").addEventListener("input", () => {
+    maintenanceTotalManuallyEdited = true;
+  });
+}
+if ($("aircraftMaintenanceTotalMinutes")) {
+  $("aircraftMaintenanceTotalMinutes").addEventListener("input", () => {
+    maintenanceTotalManuallyEdited = true;
+  });
 }
 initialize();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {

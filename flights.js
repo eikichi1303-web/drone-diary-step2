@@ -47,6 +47,36 @@ const STATUS_LABELS = {
   "飛行中": "飛行中",
   "完了": "完了"
 };
+// 工程16の案文言（実機確認で本人が最終判断する前提。変更はこの
+// 3定数で済むように集約する）。
+// 変更4：完了時に離陸場所・着陸場所・飛行の目的へ空欄がある場合の確認。
+const COMPLETION_BLANK_CONFIRM_TEXT = "離陸場所・着陸場所・飛行の目的に空欄があります。このまま完了しますか。";
+// 変更4：「安全に影響した事項の有無」が未選択のときの必須メッセージ
+// （既存の「〜を選択してください。」の必須系メッセージの流儀）。
+const COMPLETION_SAFETY_REQUIRED_TEXT = "安全に影響した事項の有無を選択してください。";
+// 変更5：不具合の処置が入力されていて確認者が空欄の場合の確認。
+const DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT = "処置が入力されていますが、確認者が空欄です。このまま保存しますか。";
+// 変更4の完了前チェックは「完了にする」経路（completeFlight）でのみ
+// 行う。完了済み記録の修正保存（saveCompletedFlight）には適用しない
+// （修正ラウンド：Claude 条件1）。安全の有無の必須チェックは
+// completeFlight 内で「完了にします」の確認より前に別途行う。
+// ここは場所・目的の空欄確認：空欄があれば確認を出し、キャンセル
+// されたら false を返す（呼び出し側は完了しない）。
+function confirmCompletionBlanks(fields) {
+  if (!fields.takeoffLocation || !fields.landingLocation || !fields.purpose) {
+    if (!window.confirm(COMPLETION_BLANK_CONFIRM_TEXT)) return false;
+  }
+  return true;
+}
+// 変更5の確認（不具合の登録・編集で共用）：処置年月日または処置内容が
+// 入力されていて確認者が空欄なら確認を出し、キャンセルされたら
+// false を返す（呼び出し側は保存しない）。
+function checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy) {
+  if ((rawActionDate || trimmedActionDesc) && !trimmedConfirmedBy) {
+    if (!window.confirm(DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT)) return false;
+  }
+  return true;
+}
 function displayStatus(status) {
   return STATUS_LABELS[status] || status;
 }
@@ -518,6 +548,8 @@ async function saveFlightDefect() {
         return;
       }
       const trimmedConfirmedBy = rawConfirmedBy.trim();
+      // 工程16・変更5：処置あり＋確認者空欄なら確認する。
+      if (!checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy)) return;
       const now = new Date().toISOString();
       const newDefect = {
         id: uuidV4(),
@@ -606,6 +638,8 @@ async function saveFlightDefect() {
       return;
     }
     const trimmedConfirmedBy = rawConfirmedBy.trim();
+    // 工程16・変更5：処置あり＋確認者空欄なら確認する。
+    if (!checkDefectConfirmer(rawActionDate, trimmedActionDesc, trimmedConfirmedBy)) return;
     const tx = db.transaction(["defects", "editHistories", "aircraft", "flightRecords"], "readwrite");
     let failureReason = "";
     let isNoChangeMsg = false;
@@ -1756,6 +1790,23 @@ async function saveCompletedFlight() {
 async function completeFlight() {
   if (flightActionInProgress) return;
   if (!$("flightId").value || currentEditStatus !== "飛行中") return;
+  // 工程16・修正ラウンド（再レビュー指摘）：collectFormFields は
+  // try の外にあるため、ここで例外が出たら基線（try 内で呼んで
+  // いた頃）と同じくエラーメッセージを表示して戻る。
+  let fields;
+  try {
+    fields = collectFormFields();
+  } catch (error) {
+    showMessage(error.message || "飛行記録の完了に失敗しました。");
+    return;
+  }
+  // 工程16・変更4（修正ラウンド：Claude 条件2）：安全の有無の必須
+  // チェックは「完了にします」の確認より前に行う。未選択なら、
+  // 確認を出す前に必須メッセージで止める。
+  if (!fields.safetyIssue) {
+    showMessage(COMPLETION_SAFETY_REQUIRED_TEXT, true);
+    return;
+  }
   if (!window.confirm(
       "この記録を完了にします。完了後の修正には所定の手順が必要です。よろしいですか？"
     )) {
@@ -1766,11 +1817,13 @@ async function completeFlight() {
   let done;
   let handledConflict = false;
   try {
-    const fields = collectFormFields();
     const completionTimeFields = collectCompletionFlightTime(fields);
     if (!fields.aircraftId || !fields.pilotId) {
       throw new Error("完了するには、機体と操縦者を選択してください。");
     }
+    // 工程16・変更4：場所・目的の空欄確認。キャンセルされたら
+    // 完了しない。
+    if (!confirmCompletionBlanks(fields)) return;
     const id = $("flightId").value;
     const now = new Date().toISOString();
     // 完了対象の最新状態とマスタ情報を同一トランザクション内で取得する。
