@@ -8,17 +8,19 @@
   --ink: #202a38;
   --muted: #687486;
   --line: #d9e0e9;
+  --nav-label-w: 2.4rem;
 }
 body { margin: 0; background: var(--paper); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-.topbar { background: var(--navy); color: white; padding: 16px max(20px, calc((100% - 980px)/2)); border-bottom: 3px solid var(--gold); }
-.brand { font-weight: 800; letter-spacing: .08em; }
-.env { color: #e5d5ba; font-size: .85rem; margin-top: 3px; }
+.topbar { display: flex; align-items: center; gap: 14px; background: var(--navy); color: white; padding: 9px max(20px, calc((100% - 980px)/2)); border-bottom: 3px solid var(--gold); }
+.brand { font-weight: 800; letter-spacing: .08em; white-space: nowrap; }
+.env { color: #e5d5ba; font-size: .85rem; font-weight: 600; border-left: 1.5px solid var(--gold); padding-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .main-nav { display: flex; flex-direction: column; flex-wrap: wrap; align-items: flex-start; gap: 6px 16px; padding: 10px max(20px, calc((100% - 980px)/2)); background: white; border-bottom: 1px solid var(--line); }
 .main-nav .nav-item { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; color: var(--navy); font-weight: 600; font-size: .92rem; text-decoration: none; padding: 5px 10px; border-radius: 7px; border: 1.5px solid transparent; }
 .main-nav .nav-item:hover, .main-nav .nav-item:focus-visible { background: #e8edf4; outline: 1.5px solid var(--navy); }
 .main-nav .nav-item.is-current { border-color: var(--gold); background: var(--paper); }
 .main-nav .nav-group { display: flex; align-items: center; gap: 6px; }
-.main-nav .nav-group-label { color: var(--muted); font-size: .8rem; font-weight: 700; }
+.main-nav .nav-group-label { color: var(--muted); font-size: .8rem; font-weight: 700; width: var(--nav-label-w); flex: none; white-space: nowrap; }
+.main-nav > .nav-item { margin-left: calc(var(--nav-label-w) + 6px); }
 .license-status { font-weight: 700; font-size: 1.02rem; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 8px; margin: 0 0 12px; }
 .license-status.is-paid { border-color: var(--gold); background: var(--paper); color: var(--navy); }
 .license-status.is-free { color: var(--muted); }
