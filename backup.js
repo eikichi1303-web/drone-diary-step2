@@ -38,10 +38,10 @@ const MSG_IMPORT_DONE = "読み込みが終わりました。";
 const MSG_REOPEN_PAGES = "他の画面は、開き直すと反映されます。";
 const MSG_CLOSE = "閉じる";
 const MSG_CONFIRM = "この内容で読み込む";
-const MSG_LICENSE_EXPORT_NOTE = "ライセンスキーを含めて書き出します。キーも一緒に複製されますので、ファイルの取り扱いに注意してください。";
+const MSG_LICENSE_EXPORT_NOTE = "ライセンスキーも一緒に書き出されます。ファイルの取り扱いに注意してください。";
 // 工程17・C-2（Q9）：機種変更の引き継ぎ案内（下書き定数。
 // 実機確認で本人が最終判断する前提で、変更はこの定数で済ませる）。
-const BACKUP_HANDOVER_NOTE_TEXT = "機種変更のときは、このファイルを新しい端末で読み込むと、記録がそのまま移ります。";
+const BACKUP_HANDOVER_NOTE_TEXT = "このファイルは、機種変更のときなどに、新しい端末で取り込むこともできます。";
 
 const elements = {
   dbStatus: document.getElementById("dbStatus"),
@@ -49,6 +49,8 @@ const elements = {
   exportMessage: document.getElementById("exportMessage"),
   licenseNote: document.getElementById("licenseExportNote"),
   handoverNote: document.getElementById("backupHandoverNote"),
+  iosNote1: document.getElementById("iosStorageNote1"),
+  iosNote2: document.getElementById("iosStorageNote2"),
   selectFileButton: document.getElementById("selectFileButton"),
   backupFileInput: document.getElementById("backupFileInput"),
   previewArea: document.getElementById("previewArea"),
@@ -798,6 +800,13 @@ async function init() {
   // 工程17・C-2：引き継ぎ案内（下書き定数から出す）。
   if (elements.handoverNote) {
     elements.handoverNote.textContent = BACKUP_HANDOVER_NOTE_TEXT;
+  }
+  // Safari の注意書きは iPhone・iPad のときだけ出す（引き継ぎ案内とは独立に判定する）。
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) {
+    if (elements.iosNote1) elements.iosNote1.hidden = false;
+    if (elements.iosNote2) elements.iosNote2.hidden = false;
   }
   elements.exportButton.addEventListener("click", handleExport);
   elements.selectFileButton.addEventListener("click", () => {

@@ -7,8 +7,8 @@ import { openStep2Database } from "./db.js";
 // これ以外の新しい画面文言は足さない。）
 // ======================================================================
 const TEXT = {
-  statusPaid: "有料機能は有効です。",
-  statusFree: "有料機能は有効化されていません。",
+  statusPaid: "ライセンス：有効（有料機能が使えます）",
+  statusFree: "ライセンス：なし（無料版）",
   statusChecking: "ライセンスを確認中です。",
   statusRevoked: "このライセンスキーは無効になっています。",
   statusUnverifiable: "ライセンスを確認できませんでした。",
@@ -73,6 +73,12 @@ function renderState() {
       elements.status.textContent = TEXT.statusFree;
       break;
   }
+
+  elements.status.classList.toggle("is-paid", s.status === "paid");
+  // 未有効化の文言（statusFree）で表示される状態は is-free を付ける（未知の状態値でも文言と見た目を一致させる）。
+  elements.status.classList.toggle("is-free",
+    s.status !== "paid" && s.status !== "revoked" &&
+    s.status !== "unverifiable" && s.status !== "checking");
 
   if (s.status === "paid" && s.issueNo) {
     elements.issueNo.textContent = `発行番号：${s.issueNo}`;
