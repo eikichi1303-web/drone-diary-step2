@@ -23,26 +23,24 @@ const LICENSE_RECORD_ID = "license";
 
 // ======================================================================
 //
-// 下の PUBLIC_KEYS に入っている公開鍵は、開発・テスト専用（kid=901・
-// kid=902）のテスト鍵ペアの公開鍵である。テスト用秘密鍵で発行した
-// キーは、この表のままでも有効化できてしまう。
-// 公開時はこの表を丸ごと、発行ツールの初期セットアップで作った
-// 本鍵（kid=1）・予備鍵（kid=2）の公開鍵に差し替えること。
+// PUBLIC_KEYS は本番の公開鍵表（2026-12-07、発行ツールの初期セットアップ
+// で生成した本鍵 kid=1・予備鍵 kid=2）。開発・テスト専用の鍵は
+// 公開にあたり丸ごと差し替えた（残っていないことを機械確認済み）。
 // 公開鍵表は公開後の追記のみ運用とする：一度同梱した kid の公開鍵は、
 // 後の版でも削除しない（仕様 3.3）。
 // ======================================================================
 export const PUBLIC_KEYS = {
-901: {
+1: {
 kty: "EC",
 crv: "P-256",
-x: "rs232tXYTWNP_3Ztt3OPaLEE13fadgKngVp-P6DqaVY",
-y: "BXlUfUEgEmtpY2hqWlkQ9CYpJTOiS8Cj03W6gYgXo2E"
+x: "YHFerhEx2iz8FsdUpwlHtP6sqLvn9ZEEODmz3_700lc",
+y: "-tAXkYIaKQgcwpwz4TsXH9rfKEkoondbVv2Z5VDvPRk"
 },
-902: {
+2: {
 kty: "EC",
 crv: "P-256",
-x: "U9-KJj3lKrfMARB3P1MmEeChHT5w8QaS2yEGbWceUhk",
-y: "aoJgRxQZNw6vLVjfa9tTM1SEbpgawLr-r0vPknQ7wI8"
+x: "6RD57IFDpDI2edxus-xoHPh3uTE0yxN5-MiGRQAg398",
+y: "VFnuQ693XvIQFNJMT_5fXKdmbC7PfimMLs1gOOh5xC4"
 }
 };
 
