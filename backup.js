@@ -41,7 +41,7 @@ const MSG_CONFIRM = "この内容で読み込む";
 const MSG_LICENSE_EXPORT_NOTE = "ライセンスキーを含めて書き出します。キーも一緒に複製されますので、ファイルの取り扱いに注意してください。";
 // 工程17・C-2（Q9）：機種変更の引き継ぎ案内（下書き定数。
 // 実機確認で本人が最終判断する前提で、変更はこの定数で済ませる）。
-const BACKUP_HANDOVER_NOTE_TEXT = "機種変更のときは、このバックアップファイルで記録を引き継げます。新しい端末で、読み込み（インポート）から取り込んでください。";
+const BACKUP_HANDOVER_NOTE_TEXT = "機種変更のときは、このファイルを新しい端末で読み込むと、記録がそのまま移ります。";
 
 const elements = {
   dbStatus: document.getElementById("dbStatus"),

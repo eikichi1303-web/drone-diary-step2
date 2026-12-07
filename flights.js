@@ -59,6 +59,11 @@ const DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT = "処置が入力されています�
 // 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
 // 開発情報を含まない形にした下書き定数）。
 const DB_STATUS_READY_TEXT = "データベース準備完了";
+// 工程17・ラウンド2：「飛行中」の意味の説明（本人の発案）。着陸
+// しても飛行は継続し（バッテリー交換などで再び離陸する運用）、
+// 「完了」を押して初めてその飛行が終わる。この説明を、飛行中の
+// 記録の編集画面でのみ、着陸・完了ボタンの近くに出す。
+const FLIGHT_CONTINUATION_NOTE_TEXT = "着陸しても飛行は継続します（バッテリー交換などで、再び離陸する場合）。この飛行を終えるときは「完了にする」を押してください。";
 // 変更4の完了前チェックは「完了にする」経路（completeFlight）でのみ
 // 行う。完了済み記録の修正保存（saveCompletedFlight）には適用しない
 // （修正ラウンド：Claude 条件1）。安全の有無の必須チェックは
@@ -860,6 +865,14 @@ function updateActionButtons() {
   const saveCompletedBtn = $("saveCompletedFlightButton");
   const executeCancelBtn = $("executeCancelButton");
   const cancelEditBtn = $("cancelEditButton");
+  // 「飛行中」の説明は、飛行中の記録を編集している通常フローで
+  // だけ出す。それ以外（詳細表示・取消し・完了済み修正など）は
+  // 既定で隠し、通常フローの末尾でだけ状態に応じて開く。
+  const continuationNote = $("flightContinuationNote");
+  if (continuationNote) {
+    continuationNote.textContent = FLIGHT_CONTINUATION_NOTE_TEXT;
+    continuationNote.hidden = true;
+  }
   if (isFlightDetailView) {
     $("takeoffButton").hidden = true;
     $("landingButton").hidden = true;
@@ -941,6 +954,9 @@ function updateActionButtons() {
   $("completeFlightButton").hidden = !isFlying;
   $("saveFlightButton").hidden = false;
   $("saveFlightButton").textContent = isFlying ? "保存する" : "一時保存する";
+  if (continuationNote) {
+    continuationNote.hidden = !isFlying;
+  }
 }
 function japanDateTimeToUTC(value) {
   if (!value) return "";
