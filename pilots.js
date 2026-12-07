@@ -3,6 +3,9 @@ import { isCountableCompletedFlight } from "./flightTime.js";
 const $ = id => document.getElementById(id);
 let db;
 let editStartedUpdatedAt = "";
+// 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
+// 開発情報を含まない形にした下書き定数）。
+const DB_STATUS_READY_TEXT = "データベース準備完了";
 const PILOT_SNAPSHOT_FIELDS = [
   "name",
   "hasLicense",
@@ -381,7 +384,7 @@ async function deletePilot(record) {
 async function initialize() {
   try {
     db = await openStep2Database();
-    $("dbStatus").textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    $("dbStatus").textContent = DB_STATUS_READY_TEXT;
     await renderPilots();
   } catch (error) {
     $("dbStatus").textContent = `準備エラー：${error.message}`;

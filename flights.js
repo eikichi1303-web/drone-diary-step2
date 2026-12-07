@@ -56,6 +56,9 @@ const COMPLETION_BLANK_CONFIRM_TEXT = "離陸場所・着陸場所・飛行の�
 const COMPLETION_SAFETY_REQUIRED_TEXT = "安全に影響した事項の有無を選択してください。";
 // 変更5：不具合の処置が入力されていて確認者が空欄の場合の確認。
 const DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT = "処置が入力されていますが、確認者が空欄です。このまま保存しますか。";
+// 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
+// 開発情報を含まない形にした下書き定数）。
+const DB_STATUS_READY_TEXT = "データベース準備完了";
 // 変更4の完了前チェックは「完了にする」経路（completeFlight）でのみ
 // 行う。完了済み記録の修正保存（saveCompletedFlight）には適用しない
 // （修正ラウンド：Claude 条件1）。安全の有無の必須チェックは
@@ -2597,7 +2600,7 @@ async function handleEditFlightQuery() {
 async function initialize() {
   try {
     db = await openStep2Database();
-    $("dbStatus").textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    $("dbStatus").textContent = DB_STATUS_READY_TEXT;
     await loadAircraftAndPilots();
     await renderFlights();
     await handleEditFlightQuery();

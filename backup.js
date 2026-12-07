@@ -24,7 +24,10 @@ const V2_STORE_KEYS = ["aircraft", "pilots", "flightRecords", "defects", "editHi
 
 const MSG_EXPORT_SUCCESS = "バックアップファイルを作成しました。";
 const MSG_EXPORT_ERROR = "バックアップファイルを作成できませんでした。";
-const MSG_INVALID_FILE = "ファイルが壊れているか、STEP2のバックアップファイルではない可能性があります。";
+// 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
+// 開発情報を含まない形にした下書き定数）。
+const MSG_DB_READY = "データベース準備完了";
+const MSG_INVALID_FILE = "ファイルが壊れているか、このアプリのバックアップファイルではない可能性があります。";
 const MSG_NO_FILE = "ファイルが選ばれていません。";
 const MSG_READ_ERROR = "ファイルを読み取れませんでした。";
 const MSG_SAVE_ERROR = "もう一度、同じファイルを読み込んでください。";
@@ -36,12 +39,16 @@ const MSG_REOPEN_PAGES = "他の画面は、開き直すと反映されます。
 const MSG_CLOSE = "閉じる";
 const MSG_CONFIRM = "この内容で読み込む";
 const MSG_LICENSE_EXPORT_NOTE = "ライセンスキーを含めて書き出します。キーも一緒に複製されますので、ファイルの取り扱いに注意してください。";
+// 工程17・C-2（Q9）：機種変更の引き継ぎ案内（下書き定数。
+// 実機確認で本人が最終判断する前提で、変更はこの定数で済ませる）。
+const BACKUP_HANDOVER_NOTE_TEXT = "機種変更のときは、このバックアップファイルで記録を引き継げます。新しい端末で、読み込み（インポート）から取り込んでください。";
 
 const elements = {
   dbStatus: document.getElementById("dbStatus"),
   exportButton: document.getElementById("exportButton"),
   exportMessage: document.getElementById("exportMessage"),
   licenseNote: document.getElementById("licenseExportNote"),
+  handoverNote: document.getElementById("backupHandoverNote"),
   selectFileButton: document.getElementById("selectFileButton"),
   backupFileInput: document.getElementById("backupFileInput"),
   previewArea: document.getElementById("previewArea"),
@@ -788,6 +795,10 @@ async function executeImport(confirmBtn) {
 }
 
 async function init() {
+  // 工程17・C-2：引き継ぎ案内（下書き定数から出す）。
+  if (elements.handoverNote) {
+    elements.handoverNote.textContent = BACKUP_HANDOVER_NOTE_TEXT;
+  }
   elements.exportButton.addEventListener("click", handleExport);
   elements.selectFileButton.addEventListener("click", () => {
     if (isSaving) return;
@@ -798,7 +809,7 @@ async function init() {
   let db = null;
   try {
     db = await openStep2Database();
-    elements.dbStatus.textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    elements.dbStatus.textContent = MSG_DB_READY;
   } catch (error) {
     elements.dbStatus.textContent = error.message || "データベースを開けませんでした。";
   } finally {

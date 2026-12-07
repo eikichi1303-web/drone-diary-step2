@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172B49">
-  <title>DER FLIGHT LOG｜様式PDF出力（確認用）</title>
+  <title>DER FLIGHT LOG｜様式PDF出力</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
@@ -13,21 +13,25 @@
 <body>
   <header class="topbar">
     <div class="brand">DER FLIGHT LOG</div>
-    <div class="env">STEP2 確認用｜様式PDF出力</div>
+    <div class="env">様式PDF出力</div>
   </header>
 
+  <nav class="main-nav" aria-label="メインメニュー">
+    <a href="./flights.html" class="nav-item" data-nav="flights">飛行記録</a>
+    <div class="nav-group">
+      <span class="nav-group-label">記録</span>
+      <a href="./pdf.html" class="nav-item is-current" data-nav="pdf" aria-current="page">PDF出力</a>
+      <a href="./backup.html" class="nav-item" data-nav="backup">バックアップ</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">設定</span>
+      <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
+      <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
+    </div>
+  </nav>
+
   <main class="container">
-    <section class="notice">
-      <strong>独立確認ページ</strong>
-      <p>このページは様式のPDF出力を確認します。</p>
-      <ul class="notice-links">
-        <li><a href="./index.html">機体管理の確認ページへ</a></li>
-        <li><a href="./pilots.html">操縦者管理の確認ページへ</a></li>
-        <li><a href="./flights.html">飛行記録の確認ページへ</a></li>
-        <li><a href="./backup.html">バックアップの確認ページへ</a></li>
-        <li><a href="./license.html">ライセンスキーの確認ページへ</a></li>
-      </ul>
-    </section>
 
     <section class="panel">
       <h1>様式PDF出力</h1>
@@ -77,6 +81,9 @@
         <button type="button" id="pdfShareButton" class="primary" hidden>共有する</button>
       </div>
       <p id="pdfMessage" class="form-message" role="alert"></p>
+      <p id="pdfLicenseLinkWrap" class="muted" hidden><a href="./license.html">ライセンスキーのページへ</a></p>
+      <p id="pdfHeaderMasterNote" class="muted"></p>
+      <p id="pdfClosingNote" class="muted"></p>
     </section>
 
     <section id="pdfGlyphPanel" class="panel" hidden>
@@ -89,7 +96,7 @@
     </section>
   </main>
 
-  <footer>DER FLIGHT LOG｜STEP2 確認用</footer>
+  <footer>DER FLIGHT LOG</footer>
   <script type="module" src="./pdf-export.js"></script>
 </body>
 </html>

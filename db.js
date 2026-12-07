@@ -131,7 +131,7 @@ function openAtVersion(version) {
 
     request.onblocked = () => {
       blocked = true;
-      reject(new Error("別の画面がデータベースを使用中です。ほかの確認用画面を閉じてください。"));
+      reject(new Error("別の画面がデータベースを使用中です。ほかの画面を閉じてください。"));
     };
   });
 }

@@ -39,6 +39,8 @@ const TEXT = {
   generateFailed: "PDFを作成できませんでした。時間をおいてもう一度お試しください。",
   // 生成成功の知らせ（2026-12-05 実機確認での本人の指示で追加。緑帯で出す）
   generated: "生成しました。共有ボタンから保存してください。",
+  // 工程17・修正ラウンド：dbStatus の完了行（開発情報を含まない形）
+  dbReady: "データベース準備完了",
   // W-13 欠字の提示（見出し）
   glyphHeading: "次の文字は、PDFで使うフォントに含まれていません。",
   // W-14 欠字の対象表示の型
@@ -76,6 +78,15 @@ const TEXT = {
   // ダウンロード経路での完了の知らせは出さない（文言なし）。
 };
 
+// 工程17 仕上げラウンド1の追加文言（いずれも下書き定数。
+// 実機確認で本人が最終判断する前提で、変更はこの定数で済ませる）。
+// 2機目以降の機体の単体出力を止める知らせ（工程17・B）。
+const PDF_PAID_AIRCRAFT_TEXT = "この機体の様式PDF出力は、有料ライセンスの対象です。1機目の機体は無料で出力できます。";
+// PDF画面のヘルプ文（工程17・C-3、Q7）。
+const PDF_HEADER_MASTER_NOTE_TEXT = "様式2・3の冒頭の機体情報は、出力時点の機体情報で印刷されます。";
+// PDF画面のヘルプ文（工程17・C-4、Q3）。
+const PDF_CLOSING_NOTE_TEXT = "様式3の出力では、末尾に「――― 以下余白 ―――」の行を入れて、後からの追記と区別できるようにしています。";
+
 // 出力条件の記憶（仕様 6-2）。単体用と一括用でキーを分ける。
 const PDF_COND_KEY_SINGLE = "derStep2.pdfCond.single.v1";
 const PDF_COND_KEY_BULK = "derStep2.pdfCond.bulk.v1";
@@ -99,6 +110,9 @@ const elements = {
   generateButton: document.getElementById("pdfGenerateButton"),
   shareButton: document.getElementById("pdfShareButton"),
   message: document.getElementById("pdfMessage"),
+  licenseLinkWrap: document.getElementById("pdfLicenseLinkWrap"),
+  headerMasterNote: document.getElementById("pdfHeaderMasterNote"),
+  closingNote: document.getElementById("pdfClosingNote"),
   glyphPanel: document.getElementById("pdfGlyphPanel"),
   glyphHeading: document.getElementById("pdfGlyphHeading"),
   glyphList: document.getElementById("pdfGlyphList"),
@@ -133,6 +147,10 @@ function setMessage(text, type = "") {
     elements.message.classList.add("is-error");
   } else if (text && type === "success") {
     elements.message.classList.add("is-success");
+  }
+  // ライセンスページへの導線は、2機目以降の機体の知らせのときだけ出す。
+  if (elements.licenseLinkWrap) {
+    elements.licenseLinkWrap.hidden = text !== PDF_PAID_AIRCRAFT_TEXT;
   }
 }
 
@@ -271,11 +289,12 @@ function saveConditions() {
 }
 
 // ---------------------------------------------------------------------------
-// ライセンス確認（一括出力の判定用）
+// ライセンス確認（一括出力と単体出力のゲート判定用）
 // ---------------------------------------------------------------------------
 
-// 初期化時に一度だけ確認を始める。単体出力には一切絡めない
-// （失敗しても console.error に留め、単体出力を止めない）。
+// 初期化時に一度だけ確認を始める。確認の失敗は console.error に
+// 留める（状態は「確認中」のままになり、判定側は確認中の
+// 知らせで生成を止める）。
 function ensureLicenseChecked() {
   if (!licensePromise) {
     licensePromise = (async () => {
@@ -310,6 +329,61 @@ function waitLicenseChecked() {
     if (timer !== null) clearTimeout(timer);
     return settled;
   });
+}
+
+// ---------------------------------------------------------------------------
+// 工程17：単体出力の課金ゲート（2026-12-07 本人決定）
+// 様式PDFの単体出力は「1機目」のみ無料。2機目以降の機体の
+// 単体出力はライセンス必須（記録とバックアップは全機体無料のまま）。
+// ---------------------------------------------------------------------------
+
+// 機体の並び（createdAt 昇順）。createdAt が読めない機体は後ろに
+// 回し、同値の場合は id の昇順で決める（判定を決定的にするため）。
+function compareAircraftByCreatedAt(a, b) {
+  const aMs = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+  const bMs = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return aMs - bMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  const aId = String(a.id ?? "");
+  const bId = String(b.id ?? "");
+  return aId < bId ? -1 : aId > bId ? 1 : 0;
+}
+
+// 「1機目」＝現存する機体のうち createdAt が最も早いもの。
+async function getFirstAircraftId() {
+  const tx = db.transaction(["aircraft"], "readonly");
+  const aircraft = await requestResult(tx.objectStore("aircraft").getAll());
+  await transactionDone(tx);
+  if (aircraft.length === 0) return "";
+  return [...aircraft].sort(compareAircraftByCreatedAt)[0].id;
+}
+
+// 単体出力の対象機体が1機目でなければ、ライセンスを確認する。
+// 進めてよい場合は true、止める場合は知らせを出して false を返す。
+// ライセンス判定は既存の確認（ensureLicenseChecked／license.js の
+// 状態）に乗り、並行ロジックは作らない。一括と同じく、確認中は
+// 生成しない（上限時間内に終わらない場合も確認中として止める）。
+async function checkSingleAircraftGate(aircraftId) {
+  if (!aircraftId) return true;
+  const firstAircraftId = await getFirstAircraftId();
+  if (aircraftId === firstAircraftId) return true;
+  const settled = await waitLicenseChecked();
+  if (!settled) {
+    setMessage(TEXT.licenseChecking, "error");
+    return false;
+  }
+  const status = getLicenseState().status;
+  if (status === "checking") {
+    setMessage(TEXT.licenseChecking, "error");
+    return false;
+  }
+  if (status !== "paid") {
+    setMessage(PDF_PAID_AIRCRAFT_TEXT, "error");
+    return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +643,10 @@ async function produceForm2File(replacedChars) {
     setMessage(TEXT.notFound, "error");
     return null;
   }
+  // 工程17：単体出力のゲートは点検記録の機体で判定する。
+  if (!(await checkSingleAircraftGate(data.aircraft.id))) {
+    return null;
+  }
 
   if (!replacedChars) {
     const missing = checkGlyphsForForm2(data);
@@ -594,8 +672,13 @@ async function produceForm2File(replacedChars) {
 }
 
 async function produceForm3File(replacedChars) {
+  // 工程17：単体出力のゲート（対象機体が2機目以降ならライセンス必須）。
+  const aircraftId = elements.aircraftSelect.value || "";
+  if (!(await checkSingleAircraftGate(aircraftId))) {
+    return null;
+  }
   const period = currentPeriod();
-  const data = await collectForm3Data(db, elements.aircraftSelect.value || "", period);
+  const data = await collectForm3Data(db, aircraftId, period);
   if (!data.ok) {
     setMessage(TEXT.notFound, "error");
     return null;
@@ -685,6 +768,11 @@ async function produceBulkForm3File(replacedChars) {
 async function produceForm1File(replacedChars) {
   const aircraftId = elements.aircraftSelect.value || "";
   const period = currentPeriod();
+  // 工程17：単体出力のゲートは保存値の補完より先に行う
+  // （止める生成では補完の書き込みも走らせない）。
+  if (!(await checkSingleAircraftGate(aircraftId))) {
+    return null;
+  }
   // 保存値の補完は、収集の前に独立したステップとして行う（確定事項4）。
   // 補完そのものが失敗したら W-10 で止める（wordings-form1.md Q1）。
   try {
@@ -1061,6 +1149,13 @@ async function initConditions() {
 
 async function init() {
   elements.orientationLabel.textContent = TEXT.orientationLabel;
+  // 工程17：PDF画面のヘルプ文（下書き定数から出す）。
+  if (elements.headerMasterNote) {
+    elements.headerMasterNote.textContent = PDF_HEADER_MASTER_NOTE_TEXT;
+  }
+  if (elements.closingNote) {
+    elements.closingNote.textContent = PDF_CLOSING_NOTE_TEXT;
+  }
   const orientationOptions = elements.orientationSelect.options;
   orientationOptions[0].textContent = TEXT.orientationPortrait;
   orientationOptions[1].textContent = TEXT.orientationLandscape;
@@ -1098,12 +1193,13 @@ async function init() {
     }
   });
 
-  // ライセンス確認は初期化時に始める（結果を使うのは一括生成だけ）。
+  // ライセンス確認は初期化時に始める（結果を使うのは一括生成と、
+  // 2機目以降の機体の単体生成のゲート判定）。
   ensureLicenseChecked();
 
   try {
     db = await openStep2Database();
-    elements.dbStatus.textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    elements.dbStatus.textContent = TEXT.dbReady;
   } catch (error) {
     elements.dbStatus.textContent = error.message || "データベースを開けませんでした。";
     return;

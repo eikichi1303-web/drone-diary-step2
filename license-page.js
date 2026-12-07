@@ -17,7 +17,9 @@ const TEXT = {
   failFormat: "キーの形式が正しくありません。貼り付けた内容を確認してください。",
   failUnusable: "このキーは使えません。入力内容を確認してください。",
   failRevoked: "このキーは無効になっています。販売元にお問い合わせください。",
-  failUnverifiable: "ライセンスを確認できませんでした。時間をおいてもう一度お試しください。"
+  failUnverifiable: "ライセンスを確認できませんでした。時間をおいてもう一度お試しください。",
+  // 工程17・修正ラウンド：dbStatus の完了行（開発情報を含まない形）
+  dbReady: "データベース準備完了"
 };
 
 const elements = {
@@ -134,7 +136,7 @@ async function init() {
   let db = null;
   try {
     db = await openStep2Database();
-    elements.dbStatus.textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    elements.dbStatus.textContent = TEXT.dbReady;
   } catch (error) {
     elements.dbStatus.textContent = error.message || "データベースを開けませんでした。";
   } finally {

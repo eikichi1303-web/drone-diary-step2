@@ -37,6 +37,18 @@ const INSPECTION_ITEMS = [
   { key: "item9", name: "バッテリー、燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
 ];
 const INSPECTION_RESULTS = ["正常", "異常", "該当なし"];
+// 工程17・C-1（Q11b）の案内文（下書き定数。実機確認で本人が
+// 最終判断する前提で、変更はこの定数で済ませる）。
+const INSPECTION_ITEMS_NOTE_TEXT = "点検項目は、メーカーが指定する項目がある場合は、その指定に従ってください。指定がない場合は、この9項目が標準の項目です。";
+// 工程17・B-3：2機目以降の機体を登録する編集画面に出す注記
+// （下書き定数。非ブロッキング）。
+const AIRCRAFT_PAID_NOTICE_TEXT = "2機目以降の機体は、様式PDFの出力に有料ライセンス（買い切り1,980円）が必要です。記録とバックアップは無料で使えます。";
+// 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
+// 開発情報を含まない形にした下書き定数）。
+const DB_STATUS_READY_TEXT = "データベース準備完了";
+// 現存する機体の件数（renderAircraft が更新する。登録時の注記の
+// 出し分けに使う）。
+let aircraftCount = 0;
 // 工程16・変更5の案文言（flights.js の同名定数と同じ文言。実機確認で
 // 本人が最終判断する前提で、変更は各ファイルのこの定数で済ませる）。
 const DEFECT_CONFIRMER_BLANK_CONFIRM_TEXT = "処置が入力されていますが、確認者が空欄です。このまま保存しますか。";
@@ -847,6 +859,10 @@ async function populateInspectionPilotSelect(selectedPilotId) {
 function buildInspectionItemInputs(savedResults) {
   const container = $("aircraftInspectionItems");
   if (!container) return;
+  // 工程17・C-1：点検項目の考え方の案内（下書き定数から出す）。
+  if ($("aircraftInspectionItemsNote")) {
+    $("aircraftInspectionItemsNote").textContent = INSPECTION_ITEMS_NOTE_TEXT;
+  }
   container.replaceChildren();
   for (const item of INSPECTION_ITEMS) {
     const row = document.createElement("div");
@@ -1898,6 +1914,12 @@ async function saveAircraftMaintenance() {
 function showEditor(editing = false) {
   $("editorPanel").hidden = false;
   $("editorTitle").textContent = editing ? "機体を編集" : "機体を登録";
+  // 工程17・B-3：新規登録で、すでに機体が1つ以上あるときだけ
+  // 有料ライセンス対象の注記を出す（編集時は出さない）。
+  if ($("aircraftPaidNotice")) {
+    $("aircraftPaidNotice").textContent = AIRCRAFT_PAID_NOTICE_TEXT;
+    $("aircraftPaidNotice").hidden = editing || aircraftCount === 0;
+  }
   $("editReasonWrap").hidden = !editing;
   // 様式PDF出力ボタン（W-03）は編集時のみ出す
   // （編集理由の出し分けと同じタイミング）。
@@ -2198,6 +2220,7 @@ async function renderAircraft() {
   const aircraftTx = db.transaction(["aircraft"], "readonly");
   const records = await requestResult(aircraftTx.objectStore("aircraft").getAll());
   await transactionDone(aircraftTx);
+  aircraftCount = records.length;
   records.sort((a, b) => (a.name || "").localeCompare(b.name || "", "ja"));
   const list = $("aircraftList");
   list.replaceChildren();
@@ -2424,7 +2447,7 @@ async function handleEditQuery() {
 async function initialize() {
   try {
     db = await openStep2Database();
-    $("dbStatus").textContent = `STEP2データベース準備完了｜${db.name}｜DBバージョン ${db.version}`;
+    $("dbStatus").textContent = DB_STATUS_READY_TEXT;
     await renderAircraft();
     await handleEditQuery();
   } catch (error) {
