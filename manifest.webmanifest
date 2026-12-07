@@ -1,6 +1,6 @@
 {
-  "name": "DER FLIGHT LOG STEP2 確認用",
-  "short_name": "DER STEP2",
+  "name": "ドローン飛行日誌 FLIGHT LOG",
+  "short_name": "ドローン飛行日誌",
   "start_url": "./flights.html",
   "display": "standalone",
   "background_color": "#f4f6f9",
