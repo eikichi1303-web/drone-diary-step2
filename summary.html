@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172B49">
+  <title>DER FLIGHT LOG｜集計レポート</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <style>
+    .report-wrap { overflow-x: auto; }
+    .report-table { width: 100%; border-collapse: collapse; }
+    .report-table th, .report-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+    .report-table th.num, .report-table td.num { text-align: right; }
+    .report-table tfoot td { font-weight: 700; border-bottom: none; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DER FLIGHT LOG</div>
+    <div class="env">集計レポート</div>
+  </header>
+
+  <nav class="main-nav" aria-label="メインメニュー">
+    <div class="nav-group">
+      <span class="nav-group-label">記録</span>
+      <a href="./flights.html" class="nav-item" data-nav="flights">飛行記録</a>
+      <a href="./summary.html" class="nav-item is-current" data-nav="summary" aria-current="page">集計レポート</a>
+      <a href="./all-flights.html" class="nav-item" data-nav="all-flights">全機体の記録一覧</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">保存</span>
+      <a href="./pdf.html" class="nav-item" data-nav="pdf">PDF出力</a>
+      <a href="./backup.html" class="nav-item" data-nav="backup">バックアップ</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">設定</span>
+      <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
+      <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
+    </div>
+  </nav>
+
+  <main class="container">
+
+    <section class="panel">
+      <h1>集計レポート</h1>
+      <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+    </section>
+
+    <section class="panel">
+      <p id="licenseGateMessage" class="form-message" role="alert" hidden></p>
+      <p id="licenseGateLink" class="muted" hidden><a href="./license.html">ライセンスキーのページへ</a></p>
+
+      <div id="reportWorkspace" hidden>
+        <div class="form-grid">
+          <label><span id="groupByLabel"></span>
+            <select id="groupBySelect">
+              <option value="aircraft"></option>
+              <option value="pilot"></option>
+            </select>
+          </label>
+          <label><span id="presetLabel"></span>
+            <select id="presetSelect">
+              <option value="month"></option>
+              <option value="year"></option>
+              <option value="all"></option>
+              <option value="custom"></option>
+            </select>
+          </label>
+          <fieldset class="hours-field">
+            <legend id="periodLegend"></legend>
+            <div class="hours-inputs">
+              <label><span id="startDateLabel"></span>
+                <input id="startDateInput" type="date">
+              </label>
+              <label><span id="endDateLabel"></span>
+                <input id="endDateInput" type="date">
+              </label>
+            </div>
+          </fieldset>
+        </div>
+
+        <p id="periodText" class="muted"></p>
+
+        <div id="tableWrap" class="report-wrap" hidden>
+          <table class="report-table">
+            <thead>
+              <tr>
+                <th id="colTargetHeader"></th>
+                <th id="colFlightMinutesHeader" class="num"></th>
+                <th id="colFlightCountHeader" class="num"></th>
+                <th id="colFlightDaysHeader" class="num"></th>
+              </tr>
+            </thead>
+            <tbody id="reportTableBody"></tbody>
+            <tfoot>
+              <tr>
+                <td id="totalRowLabel"></td>
+                <td id="totalFlightMinutesCell" class="num"></td>
+                <td id="totalFlightCountCell" class="num"></td>
+                <td id="totalFlightDaysCell" class="num"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <p id="emptyMessage" class="empty" hidden></p>
+        <p id="pageMessage" class="form-message" role="alert"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>DER FLIGHT LOG</footer>
+  <script type="module" src="./summary.js"></script>
+</body>
+</html>

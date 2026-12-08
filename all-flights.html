@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172B49">
+  <title>DER FLIGHT LOG｜全機体の記録一覧</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DER FLIGHT LOG</div>
+    <div class="env">全機体の記録一覧</div>
+  </header>
+
+  <nav class="main-nav" aria-label="メインメニュー">
+    <div class="nav-group">
+      <span class="nav-group-label">記録</span>
+      <a href="./flights.html" class="nav-item" data-nav="flights">飛行記録</a>
+      <a href="./summary.html" class="nav-item" data-nav="summary">集計レポート</a>
+      <a href="./all-flights.html" class="nav-item is-current" data-nav="all-flights" aria-current="page">全機体の記録一覧</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">保存</span>
+      <a href="./pdf.html" class="nav-item" data-nav="pdf">PDF出力</a>
+      <a href="./backup.html" class="nav-item" data-nav="backup">バックアップ</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">設定</span>
+      <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
+      <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
+    </div>
+  </nav>
+
+  <main class="container">
+
+    <section class="panel">
+      <h1>全機体の記録一覧</h1>
+      <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+    </section>
+
+    <section class="panel">
+      <p id="licenseGateMessage" class="form-message" role="alert" hidden></p>
+      <p id="licenseGateLink" class="muted" hidden><a href="./license.html">ライセンスキーのページへ</a></p>
+
+      <div id="listWorkspace" hidden>
+        <div id="filterBar" class="filter-bar">
+          <button type="button" id="filterToggle" class="filter-toggle" aria-expanded="false">
+            <span>検索・絞り込み</span>
+            <span id="filterToggleMark" aria-hidden="true">▽</span>
+          </button>
+          <div id="filterBody" hidden>
+            <div class="form-grid">
+              <label>使用する機体
+                <select id="filterAircraft">
+                  <option value="">すべて</option>
+                </select>
+              </label>
+
+              <fieldset class="hours-field">
+                <legend>期間（離陸日）</legend>
+                <div class="hours-inputs">
+                  <label>開始日
+                    <input id="filterStartDate" type="date">
+                  </label>
+                  <label>終了日
+                    <input id="filterEndDate" type="date">
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+
+            <div class="actions">
+              <button type="button" id="clearFilterButton" class="subtle">条件をクリア</button>
+            </div>
+          </div>
+        </div>
+
+        <p id="flightCount" class="muted" hidden></p>
+        <div id="flightList" class="list"></div>
+        <p id="emptyMessage" class="empty" hidden>飛行記録はありません。</p>
+        <p id="emptyFilteredMessage" class="empty" hidden>条件に一致する飛行記録はありません。</p>
+        <p id="pageMessage" class="form-message" role="alert"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer>DER FLIGHT LOG</footer>
+  <script type="module" src="./all-flights.js"></script>
+</body>
+</html>
