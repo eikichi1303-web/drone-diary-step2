@@ -339,8 +339,21 @@ function renderList() {
     const foldGroup = document.createElement("div");
     foldGroup.className = "fold-group";
     foldGroup.hidden = !completedGroupOpen;
+    const foldedByAircraft = new Map();
     for (const record of folded) {
-      foldGroup.append(buildFlightStrip(record, aircraftNameById, pilotNameById));
+      const groupKey = record.aircraftId || `name:${resolveDisplayNames(record, aircraftNameById, pilotNameById).aircraftName}`;
+      if (!foldedByAircraft.has(groupKey)) foldedByAircraft.set(groupKey, []);
+      foldedByAircraft.get(groupKey).push(record);
+    }
+    for (const groupRecords of foldedByAircraft.values()) {
+      const subhead = document.createElement("div");
+      subhead.className = "aircraft-subhead";
+      const groupName = resolveDisplayNames(groupRecords[0], aircraftNameById, pilotNameById).aircraftName || "未設定";
+      subhead.textContent = `${groupName}（${groupRecords.length}件）`;
+      foldGroup.append(subhead);
+      for (const record of groupRecords) {
+        foldGroup.append(buildFlightStrip(record, aircraftNameById, pilotNameById));
+      }
     }
     foldToggle.addEventListener("click", () => {
       completedGroupOpen = !completedGroupOpen;
