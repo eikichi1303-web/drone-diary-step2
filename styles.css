@@ -182,7 +182,8 @@ button { min-height: 44px; }
 body.is-paid-frame::after {
   content: "";
   position: fixed;
-  inset: 7px;
+  inset: 0;
+  box-sizing: border-box;
   border: 4px solid var(--gold);
   pointer-events: none;
   z-index: 99999;
