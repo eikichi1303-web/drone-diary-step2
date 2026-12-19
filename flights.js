@@ -2142,6 +2142,7 @@ async function returnToDraft(record) {
     if (current.status !== "飛行中") { failureReason = "対象の記録は飛行中ではありません。"; tx.abort(); await done; return; }
     store.put({ ...current, status: "下書き", updatedAt: new Date().toISOString() });
     await done;
+    await setFlightInProgress(false);
     await renderFlights();
     $("dbStatus").textContent = "飛行中の記録を一時保存に戻しました。";
   } catch (error) { $("dbStatus").textContent = error.message || "一時保存に戻せませんでした。"; }
