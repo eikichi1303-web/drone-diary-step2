@@ -32,6 +32,7 @@
       <span class="nav-group-label">設定</span>
       <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
       <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./parts.html" class="nav-item" data-nav="parts">部品管理</a>
       <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
     </div>
   </nav>
@@ -243,10 +244,12 @@
         </div>
 
         <p id="flightContinuationNote" class="muted" hidden></p>
+        <p id="wakeLockNote" class="muted" hidden role="status"></p>
 
         <div class="actions">
-          <button type="button" id="takeoffButton" class="primary" hidden>離陸</button>
-          <button type="button" id="landingButton" class="primary" hidden>着陸</button>
+          <button type="button" id="takeoffButton" class="primary flight-action-button" hidden>離陸を記録</button>
+          <button type="button" id="landingButton" class="primary flight-action-button" hidden>着陸を記録</button>
+          <button type="button" id="undoFlightActionButton" class="subtle" hidden>直前の操作を取り消す</button>
           <button type="button" id="completeFlightButton" class="primary" hidden>完了にする</button>
           <button type="submit" id="saveFlightButton" class="primary">一時保存する</button>
           <button type="submit" id="saveCompletedFlightButton" class="primary" hidden>修正を保存する</button>
@@ -308,6 +311,7 @@
 
   <footer>DER FLIGHT LOG</footer>
 
+  <script type="module" src="./app-theme.js"></script>
   <script type="module" src="./flights.js"></script>
 </body>
 </html>

@@ -18,6 +18,8 @@ let isCompletedCorrection = false;
 let isFlightCancellation = false;
 let isFlightDetailView = false;
 let flightActionInProgress = false;
+let lastFlightActionUndo = null;
+import { setFlightInProgress } from "./wake-lock.js";
 let editStartedUpdatedAt = "";
 let cancelStartedUpdatedAt = "";
 let renderSequence = 0;
@@ -1916,6 +1918,9 @@ async function completeFlight() {
     // 記録自身の保存値もこの手順で揃える）。
     await writeBackSavedTotalsOrAbort(tx, aircraft);
     await done;
+    lastFlightActionUndo = null;
+    if ($("undoFlightActionButton")) $("undoFlightActionButton").hidden = true;
+    await setFlightInProgress(false);
     await renderFlights();
     closeEditor();
     $("dbStatus").textContent = "飛行記録を完了しました。";
@@ -1926,6 +1931,36 @@ async function completeFlight() {
     if (!handledConflict) {
       showMessage(error.message || "飛行記録の完了に失敗しました。");
     }
+  } finally {
+    flightActionInProgress = false;
+    updateActionButtons();
+  }
+}
+async function undoLastFlightAction() {
+  const action = lastFlightActionUndo;
+  if (!action || flightActionInProgress) return;
+  if (!window.confirm("直前の離陸・着陸記録を元に戻しますか？")) return;
+  flightActionInProgress = true;
+  try {
+    const tx = db.transaction(["flightRecords"], "readwrite");
+    const done = createTransactionWaiter(tx, () => "");
+    const store = tx.objectStore("flightRecords");
+    const current = await requestResult(store.get(action.recordId));
+    if (!current || (current.updatedAt || "") !== action.updatedAt) {
+      tx.abort();
+      try { await done; } catch (_) {}
+      throw new Error("記録が別の操作で更新されています。安全のためUndoを中止しました。");
+    }
+    if (action.before) store.put(action.before);
+    else store.delete(action.recordId);
+    await done;
+    lastFlightActionUndo = null;
+    if ($("undoFlightActionButton")) $("undoFlightActionButton").hidden = true;
+    await setFlightInProgress(Boolean(action.before && action.before.status === "飛行中"));
+    await renderFlights();
+    $("dbStatus").textContent = "直前の操作を元に戻しました。";
+  } catch (error) {
+    $("dbStatus").textContent = error.message || "Undoに失敗しました。";
   } finally {
     flightActionInProgress = false;
     updateActionButtons();
@@ -1948,7 +1983,10 @@ async function recordTakeoff() {
     nowDate.setSeconds(0, 0);
     const now = nowDate.toISOString();
     fields.takeoffAt = now;
+    if (!window.confirm("離陸を記録しますか？")) return;
     const id = $("flightId").value;
+    let undoBefore = null;
+    let undoRecordId = id;
     const tx = db.transaction(["flightRecords", "aircraft", "pilots"], "readwrite");
     let failureReason = "";
     const done = createTransactionWaiter(tx, () => failureReason);
@@ -1969,6 +2007,7 @@ async function recordTakeoff() {
         ...newRecord(fields, "飛行中", now),
         ...flightTimeFields
       };
+      undoRecordId = record.id;
       store.add(record);
     } else {
       const current = await requestResult(store.get(id));
@@ -1982,6 +2021,7 @@ async function recordTakeoff() {
         showMessage(failureReason, true);
         return;
       }
+      undoBefore = structuredClone(current);
       if (editStartedUpdatedAt && (current.updatedAt || "") !== editStartedUpdatedAt) {
         handledConflict = true;
         failureReason = "記録が他の画面で更新されています。一覧を最新の状態にしました。";
@@ -2005,6 +2045,9 @@ async function recordTakeoff() {
       store.put({ ...current, ...fields, ...flightTimeFields, status: "飛行中", updatedAt: now });
     }
     await done;
+    lastFlightActionUndo = { recordId: undoRecordId, before: undoBefore, updatedAt: now };
+    if ($("undoFlightActionButton")) $("undoFlightActionButton").hidden = false;
+    await setFlightInProgress(true);
     await renderFlights();
     closeEditor();
     $("dbStatus").textContent = "離陸を記録しました。状態は『飛行中』です。";
@@ -2024,6 +2067,7 @@ async function recordLanding() {
   let handledConflict = false;
   try {
     if (!$("flightId").value || currentEditStatus !== "飛行中") return;
+    if (!window.confirm("着陸を記録しますか？")) return;
     const fields = collectFormFields();
     if (!fields.aircraftId || !fields.pilotId || !fields.takeoffAt) {
       showMessage("着陸を記録するには、機体・操縦者・離陸日時が必要です。");
@@ -2069,8 +2113,11 @@ async function recordLanding() {
       showMessage(failureReason, true);
       return;
     }
+    const undoBefore = structuredClone(current);
     store.put({ ...current, ...fields, status: "飛行中", updatedAt: now });
     await done;
+    lastFlightActionUndo = { recordId: current.id, before: undoBefore, updatedAt: now };
+    if ($("undoFlightActionButton")) $("undoFlightActionButton").hidden = false;
     await renderFlights();
     closeEditor();
     $("dbStatus").textContent = "着陸を記録しました。状態は『飛行中』です。";
@@ -2095,6 +2142,7 @@ async function returnToDraft(record) {
     if (current.status !== "飛行中") { failureReason = "対象の記録は飛行中ではありません。"; tx.abort(); await done; return; }
     store.put({ ...current, status: "下書き", updatedAt: new Date().toISOString() });
     await done;
+    await setFlightInProgress(false);
     await renderFlights();
     $("dbStatus").textContent = "飛行中の記録を一時保存に戻しました。";
   } catch (error) { $("dbStatus").textContent = error.message || "一時保存に戻せませんでした。"; }
@@ -2618,6 +2666,10 @@ async function initialize() {
     db = await openStep2Database();
     $("dbStatus").textContent = DB_STATUS_READY_TEXT;
     await loadAircraftAndPilots();
+    const activeTx = db.transaction(["flightRecords"], "readonly");
+    const activeFlights = await requestResult(activeTx.objectStore("flightRecords").getAll());
+    await transactionDone(activeTx);
+    await setFlightInProgress(activeFlights.some(record => record.status === "飛行中"));
     await renderFlights();
     await handleEditFlightQuery();
   } catch (error) {
@@ -2655,6 +2707,7 @@ $("aircraftId").addEventListener("change", updateActionButtons);
 $("pilotId").addEventListener("change", updateActionButtons);
 $("takeoffButton").addEventListener("click", recordTakeoff);
 $("landingButton").addEventListener("click", recordLanding);
+if ($("undoFlightActionButton")) $("undoFlightActionButton").addEventListener("click", undoLastFlightAction);
 $("completeFlightButton").addEventListener("click", completeFlight);
 $("executeCancelButton").addEventListener("click", executeFlightCancellation);
 if ($("flightDefectRegisterButton")) {

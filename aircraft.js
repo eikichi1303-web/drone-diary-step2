@@ -1,4 +1,6 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
+import { getLicenseState, initLicense } from "./license.js";
+import { FEATURE, isFeatureAllowed } from "./feature-access.js";
 import { calculateAircraftTotalFlightMinutes, calculateAircraftTotalFlightMinutesAsOf, isCountableCompletedFlight, computeSavedTotals } from "./flightTime.js";
 const $ = id => document.getElementById(id);
 let db;
@@ -42,7 +44,7 @@ const INSPECTION_RESULTS = ["正常", "異常", "該当なし"];
 const INSPECTION_ITEMS_NOTE_TEXT = "点検項目は、メーカーが指定する項目がある場合は、その指定に従ってください。指定がない場合は、この9項目が標準の項目です。";
 // 工程17・B-3：2機目以降の機体を登録する編集画面に出す注記
 // （下書き定数。非ブロッキング）。
-const AIRCRAFT_PAID_NOTICE_TEXT = "2機目以降の機体は、様式PDFの出力に有料ライセンス（買い切り1,980円）が必要です。記録とバックアップは無料で使えます。機体を買い換えた場合は、ご連絡ください。";
+const AIRCRAFT_PAID_NOTICE_TEXT = "2機目以降の機体登録には有料ライセンスが必要です。1機目の記録と様式PDF出力は無料です。すでに登録済みの機体・飛行記録は削除されず、引き続き閲覧できます。";
 // 工程17・修正ラウンド：dbStatus の完了行（DB名・バージョン等の
 // 開発情報を含まない形にした下書き定数）。
 const DB_STATUS_READY_TEXT = "データベース準備完了";
@@ -1111,7 +1113,7 @@ async function saveAircraftInspection() {
         return;
       }
       const now = new Date().toISOString();
-      const tx = db.transaction(["aircraft", "pilots", "inspections"], "readwrite");
+      const tx = db.transaction(["aircraft", "pilots", "inspections", "flightRecords"], "readwrite");
       let failureReason = "";
       const done = createTransactionWaiter(tx, () => failureReason);
       const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(aircraftId));
@@ -1130,9 +1132,14 @@ async function saveAircraftInspection() {
         showInspectionMessage(failureReason, true);
         return;
       }
+      const flightRecordsForInspection = await requestResult(
+        tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+      );
+      const totalFlightMinutesAtInspection = calculateAircraftTotalFlightMinutes(aircraftRecord, flightRecordsForInspection);
       const newInspection = {
         id: uuidV4(),
         aircraftId,
+        totalFlightMinutesAtInspection,
         date: rawDate,
         place: trimmedPlace,
         pilotId: selectedPilotId,
@@ -1984,6 +1991,7 @@ function collectFormData() {
     serialNumber: $("serialNumber").value.trim(),
     remoteIdType: $("remoteIdType").value.trim(),
     initialTotalFlightMinutes: minutesFromForm(),
+    inspectionIntervalHours: $("inspectionIntervalHours").value.trim() === "" ? 0 : Number($("inspectionIntervalHours").value),
     notes: $("notes").value.trim(),
     status: $("status").value
   };
@@ -1993,6 +2001,9 @@ function collectFormData() {
   if (certified && (!data.aircraftCertificationClass || !data.aircraftCertificationNumber)) {
     throw new Error("機体認証が「あり」の場合、区分と番号を入力してください。");
   }
+  if (!Number.isSafeInteger(data.inspectionIntervalHours) || data.inspectionIntervalHours < 0) {
+    throw new Error("点検間隔は0以上の整数で入力してください。");
+  }
   if (!["使用中", "使用停止"].includes(data.status)) throw new Error("使用状態が正しくありません。");
   return data;
 }
@@ -2000,7 +2011,7 @@ function comparableAircraft(record) {
   const fields = [
     "name", "registrationMark", "aircraftType", "model", "typeCertificationNumber",
     "hasAircraftCertification", "aircraftCertificationClass", "aircraftCertificationNumber",
-    "manufacturer", "serialNumber", "remoteIdType", "initialTotalFlightMinutes", "notes", "status"
+    "manufacturer", "serialNumber", "remoteIdType", "initialTotalFlightMinutes", "inspectionIntervalHours", "notes", "status"
   ];
   return Object.fromEntries(fields.map(field => [field, record[field] ?? (field === "hasAircraftCertification" ? false : "")]));
 }
@@ -2055,6 +2066,12 @@ async function saveAircraft(event) {
     const id = $("aircraftId").value;
     const now = new Date().toISOString();
     if (!id) {
+      // 1機目は無料。2機目以降は有料ライセンスを確認する。
+      // 件数確認と追加を同一 readwrite transaction で行い、同時登録による
+      // 無料枠の超過を防ぐ。既存の複数機データには一切触れない。
+      await initLicense();
+      const licenseState = getLicenseState();
+      const paid = isFeatureAllowed(FEATURE.MULTIPLE_AIRCRAFT, licenseState);
       const record = {
         id: uuidV4(),
         ...formData,
@@ -2063,7 +2080,16 @@ async function saveAircraft(event) {
         updatedAt: now
       };
       const tx = db.transaction(["aircraft"], "readwrite");
-      tx.objectStore("aircraft").add(record);
+      const store = tx.objectStore("aircraft");
+      if (!paid) {
+        const currentCount = await requestResult(store.count());
+        if (currentCount >= 1) {
+          tx.abort();
+          try { await transactionDone(tx); } catch (_) {}
+          throw new Error("2機目以降の機体登録には有料ライセンスが必要です。既存の機体・飛行記録は削除されず、そのまま閲覧できます。");
+        }
+      }
+      store.add(record);
       await transactionDone(tx);
       var saveResultMessage = "機体を登録しました。";
     } else {
@@ -2254,6 +2280,30 @@ async function renderAircraft() {
       `総飛行時間：${formatMinutes(totalMinutes)}`,
       `不具合：${defectCount}件`
     ];
+    const intervalHours = Number(record.inspectionIntervalHours) || 0;
+    if (intervalHours > 0) {
+      const latestInspectionTx = db.transaction(["inspections"], "readonly");
+      const latestInspections = await requestResult(
+        latestInspectionTx.objectStore("inspections").index("aircraftId").getAll(IDBKeyRange.only(record.id))
+      );
+      await transactionDone(latestInspectionTx);
+      latestInspections.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      const latestInspection = latestInspections[0];
+      const baselineMinutes = latestInspection?.totalFlightMinutesAtInspection;
+      const estimate = document.createElement("div");
+      estimate.className = "card-meta inspection-estimate";
+      if (!Number.isSafeInteger(baselineMinutes)) {
+        estimate.textContent = "点検目安：基準となる点検記録がありません";
+      } else {
+        const nextDue = baselineMinutes + intervalHours * 60;
+        const remaining = nextDue - totalMinutes;
+        estimate.textContent = remaining >= 0
+          ? `点検目安：あと${formatMinutes(remaining)}`
+          : `点検目安：設定した目安を${formatMinutes(Math.abs(remaining))}超えています`;
+      }
+      info.append(estimate);
+    }
     for (const text of metaItems) {
       const metaLine = document.createElement("div");
       metaLine.className = "card-meta";
@@ -2290,6 +2340,7 @@ async function beginEdit(record) {
   $("hasAircraftCertification").value = String(Boolean(record.hasAircraftCertification));
   $("totalHours").value = String(Math.floor(record.initialTotalFlightMinutes / 60));
   $("totalMinutes").value = String(record.initialTotalFlightMinutes % 60);
+  $("inspectionIntervalHours").value = String(record.inspectionIntervalHours ?? 0);
   $("editReason").value = "";
   updateCertificationFields();
   resetDefectSection();
@@ -2461,6 +2512,7 @@ $("newAircraftButton").addEventListener("click", () => {
     editStartedUpdatedAt = "";
     $("totalHours").value = "0";
     $("totalMinutes").value = "0";
+    $("inspectionIntervalHours").value = "0";
     $("status").value = "使用中";
     $("hasAircraftCertification").value = "";
     resetDefectSection();

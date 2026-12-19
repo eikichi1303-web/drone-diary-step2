@@ -168,3 +168,22 @@ footer { text-align: center; padding: 20px; color: var(--muted); font-size: .8re
 .main-nav .nav-group-records .nav-main-item { flex: 1.7 1 0; flex-direction: row; font-size: 1.08rem; }
 .fold-group .aircraft-subhead { margin: 14px 0 6px; padding: 5px 9px; font-weight: 700; font-size: .95rem; color: var(--navy); background: var(--paper); border-left: 4px solid var(--gold); }
 .fold-group .aircraft-subhead:first-child { margin-top: 6px; }
+
+/* 無料機能：操作の見やすさ・誤タップ防止 */
+:root { --muted: #4b5666; }
+label { font-size: 1rem; }
+input, select, textarea { font-size: 1rem; }
+.card-meta, .defect-meta, .muted { color: #4b5666; }
+button { min-height: 44px; }
+.flight-action-button { width: 100%; min-height: 68px; font-size: 1.35rem; font-weight: 800; letter-spacing: .04em; border-width: 2px; }
+#undoFlightActionButton { width: 100%; min-height: 50px; font-size: 1.05rem; border-color: #566273; }
+
+/* 有料ライセンス：白地・通常文字色を維持し、画面外周だけ金枠を表示 */
+body.is-paid-frame::after {
+  content: "";
+  position: fixed;
+  inset: 7px;
+  border: 4px solid var(--gold);
+  pointer-events: none;
+  z-index: 99999;
+}
