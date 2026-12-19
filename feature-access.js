@@ -22,6 +22,12 @@ const FREE_FEATURES = new Set([
   FEATURE.FLIGHT_WAKE_LOCK
 ]);
 
+const PAID_FEATURES = new Set([
+  FEATURE.MULTIPLE_AIRCRAFT,
+  FEATURE.PARTS_MANAGEMENT,
+  FEATURE.LEATHER_COVER_THEME
+]);
+
 export function isFeatureAllowed(feature, licenseState, context = {}) {
   if (FREE_FEATURES.has(feature)) {
     if (feature === FEATURE.FIRST_AIRCRAFT_RECORDING) {
@@ -31,7 +37,7 @@ export function isFeatureAllowed(feature, licenseState, context = {}) {
     }
     return true;
   }
-  return licenseState?.status === "paid";
+  return PAID_FEATURES.has(feature) && licenseState?.status === "paid";
 }
 
 export function getFeatureAccess(feature, licenseState, context = {}) {
