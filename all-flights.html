@@ -14,6 +14,7 @@
   <header class="topbar">
     <div class="brand">DER FLIGHT LOG</div>
     <div class="env">全機体の記録一覧</div>
+    <button type="button" id="toggleCoverThemeButton" class="theme-toggle" aria-label="深緑表紙テーマを切り替え">テーマ</button>
   </header>
 
   <nav class="main-nav" aria-label="メインメニュー">
@@ -32,6 +33,7 @@
       <span class="nav-group-label">設定</span>
       <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
       <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./parts.html" class="nav-item" data-nav="parts">部品管理</a>
       <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
     </div>
   </nav>
@@ -90,6 +92,7 @@
   </main>
 
   <footer>DER FLIGHT LOG</footer>
+  <script type="module" src="./app-theme.js"></script>
   <script type="module" src="./all-flights.js"></script>
 </body>
 </html>
