@@ -109,6 +109,10 @@
           <label>リモートID型式
             <input id="remoteIdType" type="text" maxlength="120">
           </label>
+          <label>点検間隔（飛行時間・時間）
+            <input id="inspectionIntervalHours" type="number" min="0" step="1" inputmode="numeric" value="0">
+            <small>任意設定です。0または空欄なら点検目安を表示しません。</small>
+          </label>
           <fieldset class="hours-field">
             <legend>登録時点の総飛行時間 <span class="required">必須</span></legend>
             <div class="hours-inputs">
@@ -217,6 +221,7 @@
             <label>実施者
               <select id="aircraftInspectionPilotSelect"></select>
             </label>
+            <p class="muted full-width">点検時点の総飛行時間は、保存時に記録から自動取得します。</p>
           </div>
           <p id="aircraftInspectionItemsNote" class="muted"></p>
           <div id="aircraftInspectionItems"></div>
