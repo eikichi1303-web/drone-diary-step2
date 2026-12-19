@@ -1,5 +1,18 @@
-import { openStep2Database, requestResult, transactionDone } from "./db.js";
 import { getLicenseState, initLicense } from "./license.js";
-import { FEATURE, isFeatureAllowed } from "./feature-access.js";
-async function initializeTheme(){let enabled=false;try{const db=await openStep2Database();const tx=db.transaction(["appSettings"],"readonly");const setting=await requestResult(tx.objectStore("appSettings").get("theme"));await transactionDone(tx);db.close();enabled=setting?.deepGreenEnabled===true;}catch(_){}document.body.classList.toggle("theme-deep-green",enabled);const button=document.getElementById("toggleCoverThemeButton");if(!button)return;button.textContent=enabled?"標準テーマに戻す":"深緑表紙テーマを適用（有料）";button.addEventListener("click",async()=>{await initLicense();if(!isFeatureAllowed(FEATURE.LEATHER_COVER_THEME,getLicenseState())){window.alert("深緑表紙テーマは有料ライセンスの機能です。");return;}const nextEnabled=!document.body.classList.contains("theme-deep-green");try{const db=await openStep2Database();const tx=db.transaction(["appSettings"],"readwrite");tx.objectStore("appSettings").put({id:"theme",deepGreenEnabled:nextEnabled,updatedAt:new Date().toISOString()});await transactionDone(tx);db.close();document.body.classList.toggle("theme-deep-green",nextEnabled);button.textContent=nextEnabled?"標準テーマに戻す":"深緑表紙テーマを適用（有料）";}catch(_){window.alert("テーマ設定を保存できませんでした。");}});}
-initializeTheme();
+
+// 課金状態のときだけ画面外周に金枠を表示する。
+// 背景色・文字色・既存データは変更しない。
+async function initializePaidFrame() {
+  document.body.classList.remove("is-paid-frame");
+  try {
+    await initLicense();
+    document.body.classList.toggle(
+      "is-paid-frame",
+      getLicenseState().status === "paid"
+    );
+  } catch (_) {
+    document.body.classList.remove("is-paid-frame");
+  }
+}
+
+initializePaidFrame();
