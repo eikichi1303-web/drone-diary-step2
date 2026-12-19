@@ -10,8 +10,7 @@ export const FEATURE = Object.freeze({
   TAKEOFF_LANDING_CONTROLS: "takeoffLandingControls",
   FLIGHT_WAKE_LOCK: "flightWakeLock",
   MULTIPLE_AIRCRAFT: "multipleAircraft",
-  PARTS_MANAGEMENT: "partsManagement",
-  LEATHER_COVER_THEME: "leatherCoverTheme"
+  PARTS_MANAGEMENT: "partsManagement"
 });
 
 const FREE_FEATURES = new Set([
@@ -24,8 +23,7 @@ const FREE_FEATURES = new Set([
 
 const PAID_FEATURES = new Set([
   FEATURE.MULTIPLE_AIRCRAFT,
-  FEATURE.PARTS_MANAGEMENT,
-  FEATURE.LEATHER_COVER_THEME
+  FEATURE.PARTS_MANAGEMENT
 ]);
 
 export function isFeatureAllowed(feature, licenseState, context = {}) {
