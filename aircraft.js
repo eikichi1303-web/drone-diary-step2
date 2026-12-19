@@ -2272,13 +2272,14 @@ async function renderAircraft() {
       await transactionDone(latestInspectionTx);
       latestInspections.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
         String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-      const baseline = latestInspections.find(item => Number.isSafeInteger(item.totalFlightMinutesAtInspection));
+      const latestInspection = latestInspections[0];
+      const baselineMinutes = latestInspection?.totalFlightMinutesAtInspection;
       const estimate = document.createElement("div");
       estimate.className = "card-meta inspection-estimate";
-      if (!baseline) {
+      if (!Number.isSafeInteger(baselineMinutes)) {
         estimate.textContent = "点検目安：基準となる点検記録がありません";
       } else {
-        const nextDue = baseline.totalFlightMinutesAtInspection + intervalHours * 60;
+        const nextDue = baselineMinutes + intervalHours * 60;
         const remaining = nextDue - totalMinutes;
         estimate.textContent = remaining >= 0
           ? `点検目安：あと${formatMinutes(remaining)}`
