@@ -178,32 +178,12 @@ button { min-height: 44px; }
 .flight-action-button { width: 100%; min-height: 68px; font-size: 1.35rem; font-weight: 800; letter-spacing: .04em; border-width: 2px; }
 #undoFlightActionButton { width: 100%; min-height: 50px; font-size: 1.05rem; border-color: #566273; }
 
-/* 有料：深緑・金文字の革表紙テーマ（様式PDF・課金画面には読み込まない） */
-.theme-toggle { margin-left: auto; min-height: 40px; padding: 6px 10px; background: transparent; color: inherit; border-color: var(--gold); white-space: nowrap; }
-body.theme-deep-green {
-  --paper: #123b30;
-  --ink: #f1e5c8;
-  --muted: #d5c49e;
-  --line: #806b43;
-  background: #123b30;
-  color: #f1e5c8;
+/* 有料ライセンス：白地・通常文字色を維持し、画面外周だけ金枠を表示 */
+body.is-paid-frame::after {
+  content: "";
+  position: fixed;
+  inset: 7px;
+  border: 4px solid var(--gold);
+  pointer-events: none;
+  z-index: 99999;
 }
-body.theme-deep-green .topbar { background: #0b2b23; color: #d8b875; border-bottom-color: #b08d57; }
-body.theme-deep-green .brand,
-body.theme-deep-green h1,
-body.theme-deep-green h2,
-body.theme-deep-green h3,
-body.theme-deep-green h4 { color: #d8b875; }
-body.theme-deep-green .main-nav,
-body.theme-deep-green .panel,
-body.theme-deep-green .conditional-box,
-body.theme-deep-green .defect-editor { background: #174638; color: #f1e5c8; border-color: #806b43; }
-body.theme-deep-green .main-nav .nav-item { color: #f1e5c8; }
-body.theme-deep-green .main-nav .nav-item.is-current,
-body.theme-deep-green button.primary { background: #0b2b23; color: #e3c27d; border-color: #b08d57; }
-body.theme-deep-green input,
-body.theme-deep-green select,
-body.theme-deep-green textarea { background: #f8f3e8; color: #202a38; }
-body.theme-deep-green .muted,
-body.theme-deep-green .card-meta,
-body.theme-deep-green footer { color: #e0d1ad; }
