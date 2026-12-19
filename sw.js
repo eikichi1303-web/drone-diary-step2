@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v57";
+const CACHE_NAME = "DER_STEP2_CACHE_v58";
 
 const FILES_TO_CACHE = [
   "./",
@@ -20,6 +20,10 @@ const FILES_TO_CACHE = [
   "./flightTime.js",
   "./backup.js",
   "./license.js",
+  "./parts.html",
+  "./parts.js",
+  "./app-theme.js",
+  "./feature-access.js",
   "./license-page.js",
   "./pdf.html",
   "./pdf-export.js",
