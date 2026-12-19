@@ -7,7 +7,9 @@ const REQUIRED_STORES = [
   "defects",
   "inspections",
   "maintenances",
-  "license"
+  "license",
+  "appSettings",
+  "parts"
 ];
 
 function createMissingStores(db, transaction) {
@@ -103,6 +105,17 @@ function createMissingStores(db, transaction) {
 
   if (!db.objectStoreNames.contains("license")) {
     db.createObjectStore("license", { keyPath: "id" });
+  }
+
+  if (!db.objectStoreNames.contains("appSettings")) {
+    db.createObjectStore("appSettings", { keyPath: "id" });
+  }
+
+  if (!db.objectStoreNames.contains("parts")) {
+    const store = db.createObjectStore("parts", { keyPath: "id" });
+    store.createIndex("aircraftId", "aircraftId", { unique: false });
+  } else if (!transaction.objectStore("parts").indexNames.contains("aircraftId")) {
+    transaction.objectStore("parts").createIndex("aircraftId", "aircraftId", { unique: false });
   }
 }
 
@@ -235,7 +248,11 @@ export async function openStep2Database() {
           .objectStore("maintenances");
 
         return !store.indexNames.contains("aircraftId");
-      })());
+      })()) ||
+
+    (db.objectStoreNames.contains("parts") &&
+      !db.transaction(["parts"], "readonly")
+        .objectStore("parts").indexNames.contains("aircraftId"));
 
   if (missingStore || hasMissingIndex) {
     const nextVersion = db.version + 1;
