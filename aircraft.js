@@ -1,4 +1,6 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
+import { getLicenseState, initLicense } from "./license.js";
+import { FEATURE, isFeatureAllowed } from "./feature-access.js";
 import { calculateAircraftTotalFlightMinutes, calculateAircraftTotalFlightMinutesAsOf, isCountableCompletedFlight, computeSavedTotals } from "./flightTime.js";
 const $ = id => document.getElementById(id);
 let db;
@@ -2064,6 +2066,12 @@ async function saveAircraft(event) {
     const id = $("aircraftId").value;
     const now = new Date().toISOString();
     if (!id) {
+      // 1機目は無料。2機目以降は有料ライセンスを確認する。
+      // 件数確認と追加を同一 readwrite transaction で行い、同時登録による
+      // 無料枠の超過を防ぐ。既存の複数機データには一切触れない。
+      await initLicense();
+      const licenseState = getLicenseState();
+      const paid = isFeatureAllowed(FEATURE.MULTIPLE_AIRCRAFT, licenseState);
       const record = {
         id: uuidV4(),
         ...formData,
@@ -2072,7 +2080,16 @@ async function saveAircraft(event) {
         updatedAt: now
       };
       const tx = db.transaction(["aircraft"], "readwrite");
-      tx.objectStore("aircraft").add(record);
+      const store = tx.objectStore("aircraft");
+      if (!paid) {
+        const currentCount = await requestResult(store.count());
+        if (currentCount >= 1) {
+          tx.abort();
+          try { await transactionDone(tx); } catch (_) {}
+          throw new Error("2機目以降の機体登録には有料ライセンスが必要です。既存の機体・飛行記録は削除されず、そのまま閲覧できます。");
+        }
+      }
+      store.add(record);
       await transactionDone(tx);
       var saveResultMessage = "機体を登録しました。";
     } else {
