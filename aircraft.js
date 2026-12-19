@@ -1111,7 +1111,7 @@ async function saveAircraftInspection() {
         return;
       }
       const now = new Date().toISOString();
-      const tx = db.transaction(["aircraft", "pilots", "inspections"], "readwrite");
+      const tx = db.transaction(["aircraft", "pilots", "inspections", "flightRecords"], "readwrite");
       let failureReason = "";
       const done = createTransactionWaiter(tx, () => failureReason);
       const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(aircraftId));
@@ -1130,9 +1130,14 @@ async function saveAircraftInspection() {
         showInspectionMessage(failureReason, true);
         return;
       }
+      const flightRecordsForInspection = await requestResult(
+        tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(aircraftId))
+      );
+      const totalFlightMinutesAtInspection = calculateAircraftTotalFlightMinutes(aircraftRecord, flightRecordsForInspection);
       const newInspection = {
         id: uuidV4(),
         aircraftId,
+        totalFlightMinutesAtInspection,
         date: rawDate,
         place: trimmedPlace,
         pilotId: selectedPilotId,
@@ -1984,6 +1989,7 @@ function collectFormData() {
     serialNumber: $("serialNumber").value.trim(),
     remoteIdType: $("remoteIdType").value.trim(),
     initialTotalFlightMinutes: minutesFromForm(),
+    inspectionIntervalHours: $("inspectionIntervalHours").value.trim() === "" ? 0 : Number($("inspectionIntervalHours").value),
     notes: $("notes").value.trim(),
     status: $("status").value
   };
@@ -1993,6 +1999,9 @@ function collectFormData() {
   if (certified && (!data.aircraftCertificationClass || !data.aircraftCertificationNumber)) {
     throw new Error("機体認証が「あり」の場合、区分と番号を入力してください。");
   }
+  if (!Number.isSafeInteger(data.inspectionIntervalHours) || data.inspectionIntervalHours < 0) {
+    throw new Error("点検間隔は0以上の整数で入力してください。");
+  }
   if (!["使用中", "使用停止"].includes(data.status)) throw new Error("使用状態が正しくありません。");
   return data;
 }
@@ -2000,7 +2009,7 @@ function comparableAircraft(record) {
   const fields = [
     "name", "registrationMark", "aircraftType", "model", "typeCertificationNumber",
     "hasAircraftCertification", "aircraftCertificationClass", "aircraftCertificationNumber",
-    "manufacturer", "serialNumber", "remoteIdType", "initialTotalFlightMinutes", "notes", "status"
+    "manufacturer", "serialNumber", "remoteIdType", "initialTotalFlightMinutes", "inspectionIntervalHours", "notes", "status"
   ];
   return Object.fromEntries(fields.map(field => [field, record[field] ?? (field === "hasAircraftCertification" ? false : "")]));
 }
@@ -2254,6 +2263,29 @@ async function renderAircraft() {
       `総飛行時間：${formatMinutes(totalMinutes)}`,
       `不具合：${defectCount}件`
     ];
+    const intervalHours = Number(record.inspectionIntervalHours) || 0;
+    if (intervalHours > 0) {
+      const latestInspectionTx = db.transaction(["inspections"], "readonly");
+      const latestInspections = await requestResult(
+        latestInspectionTx.objectStore("inspections").index("aircraftId").getAll(IDBKeyRange.only(record.id))
+      );
+      await transactionDone(latestInspectionTx);
+      latestInspections.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) ||
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      const baseline = latestInspections.find(item => Number.isSafeInteger(item.totalFlightMinutesAtInspection));
+      const estimate = document.createElement("div");
+      estimate.className = "card-meta inspection-estimate";
+      if (!baseline) {
+        estimate.textContent = "点検目安：基準となる点検記録がありません";
+      } else {
+        const nextDue = baseline.totalFlightMinutesAtInspection + intervalHours * 60;
+        const remaining = nextDue - totalMinutes;
+        estimate.textContent = remaining >= 0
+          ? `点検目安：あと${formatMinutes(remaining)}`
+          : `点検目安：設定した目安を${formatMinutes(Math.abs(remaining))}超えています`;
+      }
+      info.append(estimate);
+    }
     for (const text of metaItems) {
       const metaLine = document.createElement("div");
       metaLine.className = "card-meta";
@@ -2290,6 +2322,7 @@ async function beginEdit(record) {
   $("hasAircraftCertification").value = String(Boolean(record.hasAircraftCertification));
   $("totalHours").value = String(Math.floor(record.initialTotalFlightMinutes / 60));
   $("totalMinutes").value = String(record.initialTotalFlightMinutes % 60);
+  $("inspectionIntervalHours").value = String(record.inspectionIntervalHours ?? 0);
   $("editReason").value = "";
   updateCertificationFields();
   resetDefectSection();
@@ -2461,6 +2494,7 @@ $("newAircraftButton").addEventListener("click", () => {
     editStartedUpdatedAt = "";
     $("totalHours").value = "0";
     $("totalMinutes").value = "0";
+    $("inspectionIntervalHours").value = "0";
     $("status").value = "使用中";
     $("hasAircraftCertification").value = "";
     resetDefectSection();
