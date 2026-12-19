@@ -5,8 +5,8 @@ import {
 } from "./license.js";
 
 const FORMAT_NAME = "DER_FLIGHT_LOG_STEP2";
-const FORMAT_VERSION = 3;
-const SUPPORTED_VERSIONS = [2, 3];
+const FORMAT_VERSION = 4;
+const SUPPORTED_VERSIONS = [2, 3, 4];
 
 const STORES = [
   { key: "aircraft", label: "機体" },
@@ -15,12 +15,18 @@ const STORES = [
   { key: "defects", label: "不具合" },
   { key: "inspections", label: "日常点検記録" },
   { key: "maintenances", label: "点検整備記録" },
-  { key: "editHistories", label: "編集履歴" }
+  { key: "editHistories", label: "編集履歴" },
+  { key: "appSettings", label: "アプリ設定" },
+  { key: "parts", label: "部品" }
 ];
 
 const STORE_KEYS = STORES.map(s => s.key);
 
 const V2_STORE_KEYS = ["aircraft", "pilots", "flightRecords", "defects", "editHistories"];
+const V3_STORE_KEYS = [
+  "aircraft", "pilots", "flightRecords", "defects",
+  "inspections", "maintenances", "editHistories"
+];
 
 const MSG_EXPORT_SUCCESS = "バックアップファイルを作成しました。";
 const MSG_EXPORT_ERROR = "バックアップファイルを作成できませんでした。";
@@ -239,11 +245,22 @@ const FIELD_SPECS = {
     beforeData: { type: "object" },
     editedAt: { type: "string" },
     editReason: { type: "string" }
+  },
+  // appSettings は設定値の追加に追随できるよう、id 以外の項目を固定しない。
+  appSettings: {
+    id: { type: "nonEmptyString" }
+  },
+  // 部品の将来項目を保持しつつ、機体との関連IDは文字列として検査する。
+  parts: {
+    id: { type: "nonEmptyString" },
+    aircraftId: { type: "string" }
   }
 };
 
 function getExpectedStoreKeysForVersion(version) {
-  return version === 2 ? V2_STORE_KEYS : STORE_KEYS;
+  if (version === 2) return V2_STORE_KEYS;
+  if (version === 3) return V3_STORE_KEYS;
+  return STORE_KEYS;
 }
 
 function hasExactStoreKeys(obj, expectedKeys = STORE_KEYS) {
@@ -326,6 +343,10 @@ function validateAndParseBackup(rawText, existingIdsByStore) {
 
   for (const mt of normalizedData.maintenances) {
     if (mt.aircraftId && !aircraftAvailable(mt.aircraftId)) return null;
+  }
+
+  for (const part of normalizedData.parts) {
+    if (part.aircraftId && !aircraftAvailable(part.aircraftId)) return null;
   }
 
   return normalizedData;
@@ -734,6 +755,14 @@ async function executeImport(confirmBtn) {
     if (!refInvalid) {
       for (const mt of toAddByStore.maintenances) {
         if (mt.aircraftId && !aircraftAvailable(mt.aircraftId)) {
+          refInvalid = true;
+          break;
+        }
+      }
+    }
+    if (!refInvalid) {
+      for (const part of toAddByStore.parts) {
+        if (part.aircraftId && !aircraftAvailable(part.aircraftId)) {
           refInvalid = true;
           break;
         }
