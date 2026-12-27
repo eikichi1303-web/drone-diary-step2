@@ -305,3 +305,10 @@ body.quick-log-page textarea {
   .flight-entry-actions { grid-template-columns: 1fr; gap: 10px; }
   .flight-entry-actions .flight-entry-button { min-height: 56px; }
 }
+
+/* フライト準備の詳細欄：PC・スマートフォン共通 */
+.quick-prep-detail-label { display:block; margin:14px 0; font-weight:700; }
+.quick-prep-detail-label textarea, .quick-prep-detail-label input { display:block; width:100%; box-sizing:border-box; margin-top:7px; min-height:44px; padding:10px 12px; font:inherit; font-size:16px; line-height:1.5; border:1px solid #c7ced8; border-radius:10px; background:#fff; color:#172b49; touch-action:manipulation; }
+.quick-prep-detail-label textarea { min-height:88px; resize:vertical; }
+.quick-prep-check { display:flex; align-items:center; gap:10px; min-height:44px; margin:8px 0; font-weight:600; touch-action:manipulation; }
+.quick-prep-check input { width:22px; height:22px; flex:0 0 auto; }
