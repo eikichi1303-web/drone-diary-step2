@@ -1158,7 +1158,9 @@ const FORM1_OVERVIEW_FIELDS = [
   { key: "route", label: "経路" },
   { key: "waypoints", label: "経由地" },
   { key: "prohibitedAirspace", label: "飛行禁止空域" },
-  { key: "flightMethod", label: "飛行の方法" }
+  { key: "flightMethod", label: "飛行の方法" },
+  { key: "aircraftCondition", label: "飛行前後の機体の状態" },
+  { key: "specialNotes", label: "特記事項" }
 ];
 
 // 様式1の不具合の欄の列名（仕様 4-3 の5列）。
