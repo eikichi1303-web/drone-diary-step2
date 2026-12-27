@@ -7,6 +7,7 @@ const FILES_TO_CACHE = [
   "./flights.html",
   "./quick-log.html",
   "./quick-log.js",
+  "./quick-safety-banner.js",
   "./quick-log.css",
   "./backup.html",
   "./license.html",
