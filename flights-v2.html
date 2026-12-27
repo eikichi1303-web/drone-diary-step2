@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="./quick-log-v2.css?v=20261227-2">
+  <link rel="stylesheet" href="./quick-log-v3.css?v=20261227-3">
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
@@ -51,11 +51,12 @@
 
     <section class="panel">
       <div id="quickSafetyBanner" class="quick-safety-banner" hidden></div>
+      <button type="button" id="newFlightButton" hidden aria-hidden="true" tabindex="-1"></button>
       <div id="flightEntryHeading" class="section-heading flight-entry-heading">
         <h1>飛行記録</h1>
         <div class="flight-entry-actions">
-          <a class="primary flight-entry-button" href="./quick-log-v2.html?start=1&rev=20261227-2">フライト開始</a>
-          <button type="button" id="newFlightButton" class="primary flight-entry-button">＋ 飛行記録を作成</button>
+          <a class="primary flight-entry-button" href="./quick-prep-v3.html?mode=prep&rev=20261227-3">フライト準備</a>
+          <a class="primary flight-entry-button" href="./quick-flight-v3.html?mode=flight&rev=20261227-3">フライト</a>
         </div>
       </div>
 
