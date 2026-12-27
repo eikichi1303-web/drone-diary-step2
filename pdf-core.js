@@ -1198,13 +1198,10 @@ function buildPilotText(record) {
 }
 
 // 安全に影響のあった事項セルの文字列：「あり」の場合のみ、
-// safetyDetails と aircraftCondition を出す（両方あれば改行で並べる）。
+// 安全事項の内容を出す。機体の状態は飛行の概要欄に独立して表示する。
 function buildSafetyText(record) {
   if (record?.safetyIssue !== "あり") return "";
-  return [record.safetyDetails, record.aircraftCondition]
-    .map(value => String(value ?? ""))
-    .filter(value => value !== "")
-    .join("\n");
+  return String(record.safetyDetails ?? "");
 }
 
 // 様式1（単体は1要素の配列として渡す）全体の欠字を

@@ -442,6 +442,7 @@ function renderPrepDetails() {
     ["waypoints", "経由地", "経由する場所を入力"],
     ["prohibitedAirspace", "飛行禁止空域", "該当する飛行禁止空域を入力"],
     ["flightMethod", "飛行の方法", "飛行方法・安全確保の方法を入力"],
+    ["aircraftCondition", "飛行前後の機体の状態", "飛行前後の機体の状態・確認した内容を入力"],
     ["specialNotes", "特記事項", "その他、記録に残す事項を入力"]
   ];
   const controls = {};
@@ -499,7 +500,7 @@ function renderReady() {
   });
   root.append(summary);
   if (PAGE_MODE === "prep") {
-    const detailNote = [state.route && "経路", state.waypoints && "経由地", state.prohibitedAirspace && "飛行禁止空域", state.flightMethod && "飛行方法", state.specialNotes && "特記事項"].filter(Boolean);
+    const detailNote = [state.route && "経路", state.waypoints && "経由地", state.prohibitedAirspace && "飛行禁止空域", state.flightMethod && "飛行方法", state.aircraftCondition && "飛行前後の機体の状態", state.specialNotes && "特記事項"].filter(Boolean);
     if (detailNote.length) root.append(el("p", { class:"quick-muted-note" }, "詳細入力済み：" + detailNote.join("・")));
     root.append(button("詳細を見直す", "quick-link-button", () => setupStep("details")));
     root.append(button("フライトへ", "primary quick-main-button", () => {
@@ -684,7 +685,7 @@ async function takeoff() {
       takeoffLocation:state.location, landingLocation:state.landingLocation || state.location,
       takeoffAt:now, landingAt:"",
       flightMinutes:null, manuallyAdjusted:false, aircraftSnapshot:null, pilotSnapshot:null,
-      safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:state.specialNotes || "",
+      safetyIssue:"", safetyDetails:"", aircraftCondition:state.aircraftCondition || "", specialNotes:state.specialNotes || "",
       status:"飛行中", revision:1, createdAt:now, updatedAt:now, completedAt:"", cancelledAt:"", cancelReason:"",
       quickLog:true, preflightInspectionId:state.inspectionId || ""
     };
