@@ -9,7 +9,14 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="./quick-log-v3.css?v=20261227-3">
+  <link rel="stylesheet" href="./quick-log-v3.css?v=20261227-4">
+  <style id="flight-entry-v79">
+    #flightEntryHeading.flight-entry-heading{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px!important;width:100%!important}
+    #flightEntryHeading .flight-entry-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important;width:100%!important;margin:0!important}
+    #flightEntryHeading .flight-entry-button{display:flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;width:100%!important;height:56px!important;min-height:56px!important;max-height:56px!important;margin:0!important;padding:0 12px!important;border-radius:8px!important;white-space:nowrap!important;text-align:center!important;text-decoration:none!important}
+    @media(max-width:520px){#flightEntryHeading .flight-entry-actions{grid-template-columns:minmax(0,1fr)!important;gap:10px!important}}
+  </style>
+
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
@@ -51,12 +58,11 @@
 
     <section class="panel">
       <div id="quickSafetyBanner" class="quick-safety-banner" hidden></div>
-      <button type="button" id="newFlightButton" hidden aria-hidden="true" tabindex="-1"></button>
       <div id="flightEntryHeading" class="section-heading flight-entry-heading">
         <h1>飛行記録</h1>
         <div class="flight-entry-actions">
-          <a class="primary flight-entry-button" href="./quick-prep-v3.html?mode=prep&rev=20261227-3">フライト準備</a>
-          <a class="primary flight-entry-button" href="./quick-flight-v3.html?mode=flight&rev=20261227-3">フライト</a>
+          <a class="primary flight-entry-button" href="./quick-prep-v3.html?mode=prep">フライト準備</a>
+          <a class="primary flight-entry-button" href="./quick-flight-v3.html?mode=flight">フライト</a>
         </div>
       </div>
 
