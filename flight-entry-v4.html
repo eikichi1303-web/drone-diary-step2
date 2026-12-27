@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172B49">
+  <title>DER FLIGHT LOG｜フライト選択</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./quick-log-v3.css?v=20261227-3">
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+          .then(registration => registration.update())
+          .catch(() => {});
+      });
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">DER FLIGHT LOG</div>
+    <div class="env">飛行記録</div>
+  </header>
+
+  <nav class="main-nav" aria-label="メインメニュー">
+    <div class="nav-group nav-group-records">
+      <span class="nav-group-label">記録</span>
+      <a href="./flight-entry-v4.html" class="nav-item nav-main-item is-current" data-nav="flights" aria-current="page">飛行記録</a>
+      <a href="./summary.html" class="nav-item" data-nav="summary"><span>集計</span><span>レポート</span></a>
+      <a href="./all-flights.html" class="nav-item" data-nav="all-flights"><span>全機体の</span><span>記録一覧</span></a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">保存</span>
+      <a href="./pdf.html" class="nav-item" data-nav="pdf">PDF出力</a>
+      <a href="./backup.html" class="nav-item" data-nav="backup">バックアップ</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">設定</span>
+      <a href="./index.html" class="nav-item" data-nav="aircraft">機体</a>
+      <a href="./pilots.html" class="nav-item" data-nav="pilots">操縦者</a>
+      <a href="./parts.html" class="nav-item" data-nav="parts">部品管理</a>
+      <a href="./license.html" class="nav-item" data-nav="license">ライセンス</a>
+    </div>
+  </nav>
+
+  <main class="container">
+
+    <section class="panel">
+      <div id="quickSafetyBanner" class="quick-safety-banner" hidden></div>
+      <button type="button" id="newFlightButton" hidden aria-hidden="true" tabindex="-1"></button>
+      <div id="flightEntryHeading" class="section-heading flight-entry-heading">
+        <h1>フライト</h1>
+        <div class="flight-entry-actions">
+          <a class="primary flight-entry-button" href="./quick-prep-v3.html?mode=prep&rev=20261227-7">フライト準備</a>
+          <a class="primary flight-entry-button" href="./quick-flight-v3.html?mode=flight&rev=20261227-7">フライト</a>
+        </div>
+      </div>
+
+      <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
+
+      <div id="filterBar" class="filter-bar" hidden>
+        <button type="button" id="filterToggle" class="filter-toggle" aria-expanded="false">
+          <span>検索・絞り込み</span>
+          <span id="filterToggleMark" aria-hidden="true">▽</span>
+        </button>
+        <div id="filterBody" hidden>
+        <div class="form-grid">
+          <label>キーワード
+            <input id="filterKeyword" type="text">
+          </label>
+
+          <label>状態
+            <select id="filterStatus">
+              <option value="ALL">すべて</option>
+              <option value="下書き">一時保存</option>
+              <option value="飛行中">飛行中</option>
+              <option value="完了">完了</option>
+              <option value="取消し済み">取消し済み</option>
+            </select>
+          </label>
+
+          <label>使用する機体
+            <select id="filterAircraft">
+              <option value="">すべて</option>
+            </select>
+          </label>
+
+          <label>操縦者
+            <select id="filterPilot">
+              <option value="">すべて</option>
+            </select>
+          </label>
+
+          <fieldset class="hours-field">
+            <legend>期間（離陸日）</legend>
+            <div class="hours-inputs">
+              <label>開始日
+                <input id="filterStartDate" type="date">
+              </label>
+              <label>終了日
+                <input id="filterEndDate" type="date">
+              </label>
+            </div>
+          </fieldset>
+
+          <label>並び順
+            <select id="sortOrder">
+              <option value="takeoff_desc">離陸日時の新しい順</option>
+              <option value="takeoff_asc">離陸日時の古い順</option>
+              <option value="updated_desc">更新日時の新しい順</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="clearFilterButton" class="subtle">条件をクリア</button>
+        </div>
+        </div>
+      </div>
+
+      <p id="flightCount" class="muted" hidden></p>
+      <div id="flightList" class="list"></div>
+      <p id="emptyMessage" class="empty" hidden>飛行記録はありません。</p>
+      <p id="emptyFilteredMessage" class="empty" hidden>条件に一致する飛行記録はありません。</p>
+    </section>
+
+    <section id="editorPanel" class="panel" hidden>
+      <div class="section-heading">
+        <h2 id="editorTitle">記録内容</h2>
+        <button id="closeEditorButton" class="subtle">閉じる</button>
+      </div>
+
+      <form id="flightForm">
+        <input type="hidden" id="flightId">
+
+        <h3>基本情報</h3>
+        <div class="form-grid">
+          <label>使用する機体
+            <select id="aircraftId">
+              <option value="">選択してください</option>
+            </select>
+          </label>
+
+          <label>操縦者
+            <select id="pilotId">
+              <option value="">選択してください</option>
+            </select>
+          </label>
+
+          <label>飛行の目的
+            <input id="purpose" type="text" maxlength="1000">
+          </label>
+
+          <label>飛行経路
+            <textarea id="route" rows="3" maxlength="3000"></textarea>
+          </label>
+
+          <label>経由地
+            <textarea id="waypoints" rows="3" maxlength="3000"></textarea>
+          </label>
+        </div>
+
+        <h3>空域・飛行の方法</h3>
+        <div class="form-grid">
+          <label>飛行禁止空域
+            <textarea id="prohibitedAirspace" rows="3" maxlength="3000"></textarea>
+          </label>
+
+          <label class="full-width">
+            <span>
+              <input type="checkbox" id="prohibitedAirspaceNone">
+              飛行禁止空域は該当なし
+            </span>
+          </label>
+
+          <label>飛行の方法
+            <textarea id="flightMethod" rows="3" maxlength="3000"></textarea>
+          </label>
+
+          <label class="full-width">
+            <span>
+              <input type="checkbox" id="flightMethodNone">
+              飛行の方法は該当なし
+            </span>
+          </label>
+        </div>
+
+        <h3>離着陸情報</h3>
+        <div class="form-grid">
+          <label>離陸場所
+            <input id="takeoffLocation" type="text" maxlength="1000">
+          </label>
+
+          <label>離陸日時
+            <input id="takeoffAt" type="datetime-local">
+          </label>
+
+          <label>着陸場所
+            <input id="landingLocation" type="text" maxlength="1000">
+          </label>
+
+          <label>着陸日時
+            <input id="landingAt" type="datetime-local">
+          </label>
+
+          <label>飛行時間（分）
+            <input id="flightMinutesInput" type="number" min="0" step="1" inputmode="numeric">
+            <small>空欄なら着陸−離陸から自動計算されます。0は1分として保存されます。保存ボタンを押すと反映されます（着陸ボタンでは保存されません）</small>
+          </label>
+        </div>
+
+        <h3>安全に関する記録</h3>
+        <div class="form-grid">
+          <label>安全に影響した事項の有無
+            <select id="safetyIssue">
+              <option value="">選択してください</option>
+              <option value="なし">なし</option>
+              <option value="あり">あり</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="safetyDetailsFields" class="conditional-box" hidden>
+          <h3>安全に関する詳細</h3>
+
+          <label>安全に影響した事項の内容
+            <textarea id="safetyDetails" rows="3" maxlength="3000"></textarea>
+          </label>
+
+          <label>飛行前後の機体の状態
+            <textarea id="aircraftCondition" rows="3" maxlength="3000"></textarea>
+          </label>
+        </div>
+
+        <h3>その他</h3>
+        <label class="full-width">特記事項
+          <textarea id="specialNotes" rows="3" maxlength="3000"></textarea>
+        </label>
+
+        <div id="detailCancelInfo" class="conditional-box" hidden>
+          <div id="detailCancelledAt" class="card-meta cancel-meta"></div>
+          <div id="detailCancelReason" class="card-meta cancel-meta"></div>
+        </div>
+
+        <div id="editReasonField" class="full-width" hidden>
+          <label>修正理由（必須）
+            <textarea id="editReasonInput" rows="3" maxlength="1000"></textarea>
+          </label>
+        </div>
+
+        <div id="cancelReasonField" class="full-width" hidden>
+          <label>取消理由（必須）
+            <textarea id="cancelReasonInput" rows="3" maxlength="1000"></textarea>
+          </label>
+        </div>
+
+        <p id="flightContinuationNote" class="muted" hidden></p>
+        <p id="wakeLockNote" class="muted" hidden role="status"></p>
+
+        <div class="actions">
+          <button type="button" id="takeoffButton" class="primary flight-action-button" hidden>離陸を記録</button>
+          <button type="button" id="landingButton" class="primary flight-action-button" hidden>着陸を記録</button>
+          <button type="button" id="undoFlightActionButton" class="subtle" hidden>直前の操作を取り消す</button>
+          <button type="button" id="completeFlightButton" class="primary" hidden>完了にする</button>
+          <button type="submit" id="saveFlightButton" class="primary">一時保存する</button>
+          <button type="submit" id="saveCompletedFlightButton" class="primary" hidden>修正を保存する</button>
+          <button type="button" id="executeCancelButton" class="primary" hidden>取消しを実行する</button>
+          <button type="button" id="cancelEditButton" class="subtle">キャンセル</button>
+        </div>
+      </form>
+
+      <div id="flightDefectsSection" class="conditional-box" hidden>
+        <div class="section-heading">
+          <h3>不具合</h3>
+          <button type="button" id="flightDefectRegisterButton" class="subtle">不具合を登録</button>
+        </div>
+        <div id="flightDefectList" class="defect-list"></div>
+        <p id="flightDefectEmpty" class="muted" hidden>不具合はありません。</p>
+
+        <div id="flightDefectEditor" class="defect-editor" hidden>
+          <h4 id="flightDefectTitle">不具合の登録</h4>
+          <input type="hidden" id="flightDefectId">
+          <div class="form-grid">
+            <label>使用する機体
+              <select id="flightDefectAircraftSelect"></select>
+            </label>
+            <label>日付
+              <input id="flightDefectDateInput" type="date">
+            </label>
+          </div>
+          <label class="full-width">不具合の内容
+            <textarea id="flightDefectDescInput" rows="3" maxlength="3000"></textarea>
+          </label>
+          <label class="full-width">処置年月日
+            <input id="flightDefectActionDateInput" type="date">
+          </label>
+          <label class="full-width">処置内容
+            <textarea id="flightDefectActionDescInput" rows="2" maxlength="3000"></textarea>
+          </label>
+          <label class="full-width">確認者
+            <input id="flightDefectConfirmedByInput" type="text">
+          </label>
+          <label class="full-width">関係する飛行記録
+            <select id="flightDefectFlightSelect"></select>
+          </label>
+          <div id="flightDefectReasonWrap" class="full-width" hidden>
+            <label>編集理由（必須）
+              <textarea id="flightDefectReasonInput" rows="2" maxlength="1000"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" id="flightDefectSaveButton" class="primary">保存する</button>
+            <button type="button" id="flightDefectCancelButton" class="subtle">キャンセル</button>
+          </div>
+        </div>
+        <p id="flightDefectMessage" class="form-message" role="alert"></p>
+      </div>
+    </section>
+
+    <p id="formMessage" class="form-message" role="alert"></p>
+  </main>
+
+  <footer>DER FLIGHT LOG</footer>
+
+  <script type="module" src="./app-theme.js"></script>
+  <script type="module" src="./flights.js"></script>
+  <script type="module" src="./quick-safety-banner.js"></script>
+</body>
+</html>
+

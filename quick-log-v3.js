@@ -115,6 +115,8 @@ async function advanceSetup(step) {
 async function setupStep(step) {
   setStatus("");
   state.phase = "setup";
+  // 準備モードでは、詳細入力を完了するまで確認画面へ進ませない。
+  if (PAGE_MODE === "prep" && step === "ready" && !state.detailPreparedAt) step = "details";
   state.setupStep = step;
   await saveState(state);
   render();
@@ -340,7 +342,7 @@ function renderSetup() {
   if (step === "location") return renderSetupLocation();
   if (step === "purpose") return renderSetupPurpose();
   if (step === "inspection") return state.inspectionStarted ? renderInspection() : renderInspectionStart();
-  if (step === "details" && PAGE_MODE === "prep") return renderPrepDetails();
+  if (PAGE_MODE === "prep" && (step === "details" || (step === "ready" && !state.detailPreparedAt))) return renderPrepDetails();
   return renderReady();
 }
 function addBackButton(root, step, label = "戻る") {
@@ -489,9 +491,16 @@ function renderReady() {
   const rows = [
     ["操縦者", selectedPilot()?.name || "未選択"],
     ["機体", selectedAircraft()?.name || "未選択"],
-    ["場所", state.location || "未入力"],
+    ["離陸場所", state.location || "未入力"],
+    ["着陸場所", state.landingLocation || state.location || "未入力"],
     ["目的", state.purpose || "未入力"],
-    ["点検", hasInspectionForToday() ? "9項目 記録済み" : "点検が未記録です"]
+    ["点検", hasInspectionForToday() ? "9項目 記録済み" : "点検が未記録です"],
+    ["経路", state.route || "未入力"],
+    ["経由地", state.waypoints || "未入力"],
+    ["飛行禁止空域", state.prohibitedAirspace || "未入力"],
+    ["飛行の方法", state.flightMethod || "未入力"],
+    ["飛行前後の機体の状態", state.aircraftCondition || "未入力"],
+    ["特記事項", state.specialNotes || "未入力"]
   ];
   rows.forEach(([label,value]) => {
     const row = el("div", { class:"quick-ready-row" });
@@ -500,9 +509,7 @@ function renderReady() {
   });
   root.append(summary);
   if (PAGE_MODE === "prep") {
-    const detailNote = [state.route && "経路", state.waypoints && "経由地", state.prohibitedAirspace && "飛行禁止空域", state.flightMethod && "飛行方法", state.aircraftCondition && "飛行前後の機体の状態", state.specialNotes && "特記事項"].filter(Boolean);
-    if (detailNote.length) root.append(el("p", { class:"quick-muted-note" }, "詳細入力済み：" + detailNote.join("・")));
-    root.append(button("詳細を見直す", "quick-link-button", () => setupStep("details")));
+    root.append(button("詳細を入力・見直す", "primary quick-secondary-button", () => setupStep("details")));
     root.append(button("フライトへ", "primary quick-main-button", () => {
       window.location.href = "./quick-flight-v3.html?mode=flight&rev=20261227-3";
     }));
