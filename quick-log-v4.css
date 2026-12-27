@@ -1,0 +1,401 @@
+.quick-log { max-width: 760px; }
+body.quick-log-page { background: #fff; }
+.quick-log-page .panel { background: #fff; box-shadow: none; }
+.quick-identity { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.quick-aircraft { font-size: clamp(1.7rem, 7vw, 2.7rem); line-height: 1.15; font-weight: 900; color: #172B49; overflow-wrap: anywhere; }
+.quick-location-purpose { margin-top: 8px; font-size: 1.05rem; font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quick-pilot { margin-top: 6px; color: #4b5666; font-size: .95rem; }
+.quick-main-button { display: block; width: 100%; min-height: 88px; margin: 14px 0; font-size: clamp(1.5rem, 6vw, 2rem); font-weight: 900; }
+.quick-secondary-button { width: 100%; min-height: 58px; margin: 8px 0; font-size: 1.1rem; }
+.quick-small-button { min-height: 42px; font-size: .9rem; }
+.quick-edit { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.quick-edit summary { cursor: pointer; font-size: .9rem; color: var(--muted); }
+.quick-edit .form-grid { margin-top: 12px; }
+.quick-progress { font-size: 1.2rem; font-weight: 800; text-align: center; margin: 14px 0; }
+.quick-question { font-size: 1.6rem; font-weight: 900; text-align: center; margin: 20px 0; }
+.quick-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quick-choice button { min-height: 62px; font-size: 1.05rem; font-weight: 800; }
+.quick-choice button.selected { outline: 3px solid var(--gold); }
+.quick-elapsed { font-size: clamp(2.6rem, 13vw, 4.4rem); text-align: center; font-weight: 900; font-variant-numeric: tabular-nums; margin: 18px 0; }
+.quick-time-meta { text-align: center; font-size: 1rem; line-height: 1.8; }
+.quick-undo { width: 100%; margin-top: 12px; }
+.quick-link-button { background: transparent; border: 0; color: var(--muted); text-decoration: underline; padding: 8px; min-height: 36px; }
+.quick-form-actions { display: grid; gap: 10px; margin-top: 16px; }
+.quick-summary { font-size: 1.25rem; font-weight: 800; text-align: center; padding: 20px 8px; }
+.quick-edit input, .quick-edit select, .quick-edit textarea, #quickScreen input, #quickScreen textarea { width: 100%; box-sizing: border-box; }
+.quick-detail { margin: 14px 0; }
+.quick-detail label { display: block; margin: 10px 0; }
+.quick-detail textarea { min-height: 88px; }
+@media (max-width: 650px) { .quick-choice { grid-template-columns: 1fr 1fr; } .quick-identity { padding: 13px; } }
+
+.quick-safety-banner {
+  display: block;
+  background: #fff3c4;
+  border: 2px solid #d6a900;
+  border-left-width: 8px;
+  border-radius: 8px;
+  color: #3d3210;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+}
+.quick-safety-banner[hidden] { display: none; }
+.quick-safety-banner > strong { display:block; font-size:1.05rem; margin-bottom:8px; }
+.quick-safety-item { border-top:1px solid #d6a900; padding:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.quick-safety-item:first-of-type { border-top:0; }
+.quick-safety-item > div:first-child { font-weight:800; margin-bottom:4px; }
+
+.quick-guide {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-left: 4px solid #172B49;
+  border-radius: 4px;
+  background: #f2f5f8;
+  color: #172B49;
+  font-size: .98rem;
+  line-height: 1.65;
+  font-weight: 700;
+}
+#quickStatus[role="alert"] {
+  display: block;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid #b42318;
+  border-left: 5px solid #b42318;
+  border-radius: 6px;
+  background: #fff1f0;
+  color: #8a1c13;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+/* 飛行記録画面：連続記録と通常作成の入口を同じ幅・高さで配置 */
+.flight-entry-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+.flight-entry-actions .flight-entry-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1.5px solid var(--gold);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.flight-entry-actions a.flight-entry-button {
+  color: #fff;
+  background: var(--navy);
+}
+.flight-entry-actions button.flight-entry-button {
+  color: #fff;
+  background: var(--navy);
+}
+.quick-edit:not([open]) > :not(summary) {
+  display: none;
+}
+.quick-edit > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+#quickScreen > .quick-guide:first-child {
+  margin-top: 0;
+}
+#quickScreen > .quick-summary {
+  margin: 8px 0;
+}
+#quickScreen > .quick-main-button,
+#quickScreen > .quick-secondary-button {
+  margin-top: 8px;
+}
+@media (min-width: 651px) {
+  .flight-entry-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 初回フライトの段階式入力 */
+.quick-choice-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.quick-choice-list button {
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+  padding: 12px 16px;
+}
+.quick-inline-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.quick-inline-entry input {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+}
+.quick-muted-note {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: .9rem;
+}
+.quick-ready-summary {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 8px 14px;
+  margin: 12px 0 18px;
+}
+.quick-ready-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 1rem;
+}
+.quick-ready-row:last-child { border-bottom: 0; }
+.quick-ready-row span { color: var(--muted); flex: 0 0 4.5em; }
+.quick-ready-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: #172B49;
+}
+.quick-takeoff-button {
+  min-height: 104px;
+  font-size: clamp(2rem, 9vw, 2.8rem);
+  letter-spacing: .04em;
+}
+@media (max-width: 420px) {
+  .quick-ready-summary { padding: 6px 11px; }
+  .quick-ready-row { font-size: .96rem; gap: 8px; }
+  .quick-ready-row span { flex-basis: 4em; }
+}
+
+/* 飛行記録の入口：見出し内のflex競合を避け、カード内で統一 */
+#flightEntryHeading.flight-entry-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 12px;
+  width: 100%;
+}
+#flightEntryHeading.flight-entry-heading h1 {
+  margin: 0;
+  min-width: 0;
+}
+#flightEntryHeading .flight-entry-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-items: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#flightEntryHeading .flight-entry-button,
+#flightEntryHeading .flight-entry-button:link,
+#flightEntryHeading .flight-entry-button:visited {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 56px;
+  min-height: 56px;
+  max-height: 56px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1.5px solid #172B49;
+  border-radius: 8px;
+  background: #172B49;
+  color: #fff;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 750;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: visible;
+  box-shadow: none;
+  flex: none;
+}
+#flightEntryHeading .flight-entry-button:focus-visible {
+  outline: 3px solid #8aa4c7;
+  outline-offset: 2px;
+}
+#flightEntryHeading #newFlightButton {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+
+/* モバイル連続タップ時のダブルタップ拡大を抑制。ピンチ拡大は維持する。 */
+html,
+body.quick-log-page,
+body.quick-log-page #quickScreen,
+body.quick-log-page #quickScreen * {
+  touch-action: manipulation;
+}
+body.quick-log-page button,
+body.quick-log-page a,
+body.quick-log-page summary,
+body.quick-log-page select,
+body.quick-log-page input,
+body.quick-log-page textarea {
+  touch-action: manipulation;
+}
+body.quick-log-page input,
+body.quick-log-page select,
+body.quick-log-page textarea {
+  font-size: 16px;
+}
+
+
+/* 2つの入口を同じ寸法に揃える */
+.flight-entry-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.flight-entry-actions .flight-entry-button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 58px;
+  padding: 12px 8px;
+  border-radius: 8px;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.25;
+  font-size: clamp(1rem, 4vw, 1.15rem);
+  text-decoration: none;
+}
+@media (max-width: 420px) {
+  .flight-entry-actions { grid-template-columns: 1fr; gap: 10px; }
+  .flight-entry-actions .flight-entry-button { min-height: 56px; }
+}
+
+/* フライト準備の詳細欄：PC・スマートフォン共通 */
+.quick-prep-detail-label { display:block; margin:14px 0; font-weight:700; }
+.quick-prep-detail-label textarea, .quick-prep-detail-label input { display:block; width:100%; box-sizing:border-box; margin-top:7px; min-height:44px; padding:10px 12px; font:inherit; font-size:16px; line-height:1.5; border:1px solid #c7ced8; border-radius:10px; background:#fff; color:#172b49; touch-action:manipulation; }
+.quick-prep-detail-label textarea { min-height:88px; resize:vertical; }
+/* 該当なしチェック：#quickScreen input の width:100% より優先し、横並びを固定 */
+#quickScreen .quick-prep-check {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 8px 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+#quickScreen .quick-prep-check input[type="checkbox"] {
+  display: block;
+  width: 22px !important;
+  min-width: 22px;
+  max-width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  justify-self: start;
+}
+#quickScreen .quick-prep-check span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.5;
+}
+#quickScreen, #quickScreen * { min-width: 0; }
+#quickScreen .quick-prep-detail-label,
+#quickScreen .quick-prep-detail-label textarea,
+#quickScreen .quick-prep-detail-label input:not([type="checkbox"]) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+
+/* v4: 該当なし行を専用flexコンテナに変更。共通 styles.css の label/input 規則を上書きする。 */
+#quickScreen .quick-prep-none-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 10px 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+}
+#quickScreen .quick-prep-none-row > input[type="checkbox"] {
+  display: block !important;
+  flex: 0 0 22px !important;
+  width: 22px !important;
+  min-width: 22px !important;
+  max-width: 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+}
+#quickScreen .quick-prep-none-row > label.quick-prep-none-label {
+  display: block !important;
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  font-size: 1rem !important;
+  font-weight: 600 !important;
+  line-height: 1.5 !important;
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: anywhere !important;
+  cursor: pointer;
+}

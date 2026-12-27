@@ -456,16 +456,19 @@ function renderPrepDetails() {
     label.append(area);
     root.append(label);
   });
-  const prohibitedNoneLabel = el("label", { class:"quick-prep-check" });
-  const prohibitedNone = el("input", { type:"checkbox" });
+  // 該当なしは専用の1行コンテナに分け、共通 label/input CSS の干渉を避ける。
+  const prohibitedNoneRow = el("div", { class:"quick-prep-none-row" });
+  const prohibitedNone = el("input", { type:"checkbox", id:"prepNoneProhibited" });
   prohibitedNone.checked = state.prohibitedAirspace === "該当なし";
-  prohibitedNoneLabel.append(prohibitedNone, el("span", {}, "飛行禁止空域は該当なし"));
-  root.append(prohibitedNoneLabel);
-  const methodNoneLabel = el("label", { class:"quick-prep-check" });
-  const methodNone = el("input", { type:"checkbox" });
+  const prohibitedNoneText = el("label", { class:"quick-prep-none-label", for:"prepNoneProhibited" }, "飛行禁止空域は該当なし");
+  prohibitedNoneRow.append(prohibitedNone, prohibitedNoneText);
+  root.append(prohibitedNoneRow);
+  const methodNoneRow = el("div", { class:"quick-prep-none-row" });
+  const methodNone = el("input", { type:"checkbox", id:"prepNoneMethod" });
   methodNone.checked = state.flightMethod === "該当なし";
-  methodNoneLabel.append(methodNone, el("span", {}, "飛行の方法は該当なし"));
-  root.append(methodNoneLabel);
+  const methodNoneText = el("label", { class:"quick-prep-none-label", for:"prepNoneMethod" }, "飛行の方法は該当なし");
+  methodNoneRow.append(methodNone, methodNoneText);
+  root.append(methodNoneRow);
   const landingLabel = el("label", { class:"quick-prep-detail-label" }, "着陸場所");
   const landingInput = el("input", { type:"text", maxlength:"1000", placeholder:"着陸場所（離陸場所と異なる場合）" });
   landingInput.value = state.landingLocation || state.location || "";
