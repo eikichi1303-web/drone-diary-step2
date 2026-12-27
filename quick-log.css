@@ -1,5 +1,7 @@
 .quick-log { max-width: 760px; }
-.quick-identity { background: #f4f6f9; border: 2px solid #172B49; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+body.quick-log-page { background: #fff; }
+.quick-log-page .panel { background: #fff; box-shadow: none; }
+.quick-identity { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
 .quick-aircraft { font-size: clamp(1.7rem, 7vw, 2.7rem); line-height: 1.15; font-weight: 900; color: #172B49; overflow-wrap: anywhere; }
 .quick-location-purpose { margin-top: 8px; font-size: 1.05rem; font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
 .quick-pilot { margin-top: 6px; color: #4b5666; font-size: .95rem; }
