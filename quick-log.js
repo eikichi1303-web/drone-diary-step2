@@ -565,7 +565,14 @@ async function finishSafety(hasIssue,content="",response="") {
   setScreen(root);
 }
 async function undo() {
-  if(!state.undo || actionBusy) return;
+  if (!state.undo) {
+    showWarning("取り消せる操作がありません。");
+    return;
+  }
+  if (actionBusy) {
+    showWarning("処理中です。完了してから取り消してください。");
+    return;
+  }
   const action=state.undo, tx=db.transaction(["flightRecords","editHistories","aircraft"],"readwrite"), store=tx.objectStore("flightRecords");
   const current=await requestResult(store.get(action.recordId));
   if(!current || current.updatedAt!==action.updatedAt){tx.abort();return;}
