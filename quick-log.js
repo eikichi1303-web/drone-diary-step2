@@ -139,7 +139,6 @@ function renderEdit() {
   const details = el("details", { class:"quick-edit" });
   details.append(el("summary", {}, "訂正／変更"));
   const grid = el("div", { class:"form-grid" });
-  details.open = true;
   const aircraftLabel = el("label", {}, "機体");
   const aircraftSelect = el("select");
   aircraftSelect.add(new Option("", ""));
