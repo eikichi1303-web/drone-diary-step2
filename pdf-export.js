@@ -120,6 +120,8 @@ const elements = {
   replaceButton: document.getElementById("pdfReplaceButton")
 };
 
+const form1SafetyIdsByFile = new WeakMap();
+
 let db = null;
 let fixedMode = false;
 let fixedInspectionId = "";
@@ -765,6 +767,41 @@ async function produceBulkForm3File(replacedChars) {
   return generatePdfFile(docDefinition, fileName);
 }
 
+
+async function collectForm1SafetyItems(records) {
+  const targetIds = new Set((records ?? []).map(record => record.id));
+  if (targetIds.size === 0) return [];
+  const targetDates = new Set((records ?? []).map(record => getJstDateString(record.takeoffAt)));
+  const tx = db.transaction(["appSettings"], "readonly");
+  const done = transactionDone(tx);
+  const rows = await requestResult(tx.objectStore("appSettings").getAll());
+  await done;
+  return rows
+    .filter(row =>
+      String(row.id ?? "").startsWith("quickLogSafety:") &&
+      row.hasIssue === true &&
+      targetDates.has(String(row.date ?? "")) &&
+      Array.isArray(row.flightRecordIds) &&
+      row.flightRecordIds.some(id => targetIds.has(id))
+    )
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+async function markForm1SafetyReflected(ids) {
+  const targetIds = new Set(ids ?? []);
+  if (targetIds.size === 0) return;
+  const tx = db.transaction(["appSettings"], "readwrite");
+  const done = transactionDone(tx);
+  const store = tx.objectStore("appSettings");
+  const rows = await requestResult(store.getAll());
+  for (const row of rows) {
+    if (targetIds.has(row.id) && row.hasIssue === true && row.form1Reflected !== true) {
+      store.put({ ...row, form1Reflected: true, form1ReflectedAt: new Date().toISOString() });
+    }
+  }
+  await done;
+}
+
 async function produceForm1File(replacedChars) {
   const aircraftId = elements.aircraftSelect.value || "";
   const period = currentPeriod();
@@ -805,13 +842,14 @@ async function produceForm1File(replacedChars) {
     return null;
   }
 
+  const safetyItems = await collectForm1SafetyItems(data.records);
   if (!replacedChars) {
     const missing = checkGlyphsForForm1Groups([{
       aircraft: data.aircraft,
       headerSource: data.headerSource,
       records: data.records,
       defects: data.defects
-    }]);
+    }], safetyItems);
     if (missing.length > 0) {
       pendingMissing = missing;
       pendingGlyphFallback = { recordId: "", aircraftId: data.aircraft.id };
@@ -820,7 +858,7 @@ async function produceForm1File(replacedChars) {
     }
   }
 
-  const docDefinition = buildForm1DocDefinition(data, {
+  const docDefinition = buildForm1DocDefinition({ ...data, safetyItems }, {
     orientation: currentOrientation(),
     replacedChars: replacedChars ?? [],
     generatedAt: new Date()
@@ -835,7 +873,9 @@ async function produceForm1File(replacedChars) {
     formName: "様式1",
     target: buildPeriodTarget(period, targetRecords)
   });
-  return generatePdfFile(docDefinition, fileName);
+  const file = await generatePdfFile(docDefinition, fileName);
+  form1SafetyIdsByFile.set(file, safetyItems.map(item => item.id));
+  return file;
 }
 
 async function produceBulkForm1File(replacedChars) {
@@ -881,8 +921,10 @@ async function produceBulkForm1File(replacedChars) {
     return null;
   }
 
+  const allFlights = bulk.groups.flatMap(group => group.records);
+  const safetyItems = await collectForm1SafetyItems(allFlights);
   if (!replacedChars) {
-    const missing = checkGlyphsForForm1Groups(bulk.groups);
+    const missing = checkGlyphsForForm1Groups(bulk.groups, safetyItems);
     if (missing.length > 0) {
       pendingMissing = missing;
       pendingGlyphFallback = { recordId: "", aircraftId: "" };
@@ -894,9 +936,9 @@ async function produceBulkForm1File(replacedChars) {
   const docDefinition = buildBulkForm1DocDefinition(bulk.groups, {
     orientation: currentOrientation(),
     replacedChars: replacedChars ?? [],
-    generatedAt: new Date()
+    generatedAt: new Date(),
+    safetyItems
   });
-  const allFlights = bulk.groups.flatMap(group => group.records);
   const targetRecords = allFlights.length > 0
     ? allFlights.map(record => ({ date: getJstDateString(record.takeoffAt) }))
     : bulk.groups.flatMap(group => group.defects);
@@ -905,7 +947,9 @@ async function produceBulkForm1File(replacedChars) {
     formName: "様式1",
     target: `${buildPeriodTarget(period, targetRecords)}_一括`
   });
-  return generatePdfFile(docDefinition, fileName);
+  const file = await generatePdfFile(docDefinition, fileName);
+  form1SafetyIdsByFile.set(file, safetyItems.map(item => item.id));
+  return file;
 }
 
 function produceFile(replacedChars) {
@@ -950,6 +994,14 @@ async function runGeneration(replacedChars) {
       // 生成中に条件が変わっていたら、このファイルは画面の条件と
       // 食い違うため破棄する（共有ボタンも出さない）。
       return;
+    }
+    const reflectedSafetyIds = form1SafetyIdsByFile.get(file) ?? [];
+    if (reflectedSafetyIds.length > 0) {
+      try {
+        await markForm1SafetyReflected(reflectedSafetyIds);
+      } catch (error) {
+        console.error("様式1の日単位安全事項の反映状態を保存できませんでした。", error);
+      }
     }
     currentFile = file;
     // 出力条件の記憶（仕様 6-2）は生成成功時に全条件を保存する。

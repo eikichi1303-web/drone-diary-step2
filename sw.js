@@ -1,10 +1,28 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v60";
+const CACHE_NAME = "DER_STEP2_CACHE_v78";
 
 const FILES_TO_CACHE = [
   "./",
   "./index.html",
   "./pilots.html",
+  "./flight-entry-v7.html",
+  "./flight-entry-v6.html",
+  "./quick-log-v4.css",
+  "./flight-entry-v5.html",
+  "./flight-entry-v4.html",
+  "./flight-entry-v3.html",
   "./flights.html",
+  "./flights-v2.html",
+  "./quick-log.html",
+  "./quick-prep-v3.html",
+  "./quick-flight-v3.html",
+  "./quick-log-v3.js",
+  "./quick-log-v3.css",
+  "./quick-log-v2.html",
+  "./quick-log-v2.js",
+  "./quick-log-v2.css",
+  "./quick-log.js",
+  "./quick-safety-banner.js",
+  "./quick-log.css",
   "./backup.html",
   "./license.html",
   "./styles.css",
@@ -19,6 +37,7 @@ const FILES_TO_CACHE = [
   "./all-flights.js",
   "./flightTime.js",
   "./backup.js",
+  "./backup-core.js",
   "./license.js",
   "./parts.html",
   "./parts.js",
@@ -56,10 +75,8 @@ self.addEventListener("install", event => {
           await cache.put(file, response);
         })
       );
-    })
+    }).then(() => self.skipWaiting())
   );
-
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", event => {
@@ -81,40 +98,38 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
-
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-
-    // クエリ付きURL（pdf.html?form=2&inspection=… や index.html?editAircraft=…
-    // など）でも precache 済みの素のURLに当たるよう、クエリを無視して照合する。
+    const url = new URL(event.request.url);
+    const sameOrigin = url.origin === self.location.origin;
+    const isHtml = event.request.mode === "navigate" || /\.html?$/i.test(url.pathname);
+    const isScriptOrStyle = /\.(?:js|mjs|css)$/i.test(url.pathname);
+    const networkFirst = sameOrigin && (isHtml || isScriptOrStyle);
+    if (networkFirst) {
+      try {
+        const response = await fetch(event.request, { cache: "no-store" });
+        if (response && response.ok) await cache.put(event.request, response.clone());
+        return response;
+      } catch (error) {
+        const cached = await cache.match(event.request, { ignoreSearch: true });
+        if (cached) return cached;
+        return new Response("オフラインです。保存済みのページを開けませんでした。", {
+          status: 503,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
+      }
+    }
     const cached = await cache.match(event.request, { ignoreSearch: true });
-
     if (cached) return cached;
-
     try {
       const response = await fetch(event.request);
-
-      if (
-        response &&
-        response.ok &&
-        new URL(event.request.url).origin === self.location.origin
-      ) {
-        cache.put(event.request, response.clone());
-      }
-
+      if (response && response.ok && sameOrigin) await cache.put(event.request, response.clone());
       return response;
-
     } catch (error) {
-      return new Response(
-        "オフラインです。保存済みのページを開けませんでした。",
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8"
-          }
-        }
-      );
+      return new Response("オフラインです。保存済みのページを開けませんでした。", {
+        status: 503,
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
     }
   })());
 });
-

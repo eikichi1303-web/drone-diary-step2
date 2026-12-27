@@ -1158,7 +1158,9 @@ const FORM1_OVERVIEW_FIELDS = [
   { key: "route", label: "経路" },
   { key: "waypoints", label: "経由地" },
   { key: "prohibitedAirspace", label: "飛行禁止空域" },
-  { key: "flightMethod", label: "飛行の方法" }
+  { key: "flightMethod", label: "飛行の方法" },
+  { key: "aircraftCondition", label: "飛行前後の機体の状態" },
+  { key: "specialNotes", label: "特記事項" }
 ];
 
 // 様式1の不具合の欄の列名（仕様 4-3 の5列）。
@@ -1196,13 +1198,10 @@ function buildPilotText(record) {
 }
 
 // 安全に影響のあった事項セルの文字列：「あり」の場合のみ、
-// safetyDetails と aircraftCondition を出す（両方あれば改行で並べる）。
+// 安全事項の内容を出す。機体の状態は飛行の概要欄に独立して表示する。
 function buildSafetyText(record) {
   if (record?.safetyIssue !== "あり") return "";
-  return [record.safetyDetails, record.aircraftCondition]
-    .map(value => String(value ?? ""))
-    .filter(value => value !== "")
-    .join("\n");
+  return String(record.safetyDetails ?? "");
 }
 
 // 様式1（単体は1要素の配列として渡す）全体の欠字を
@@ -1210,7 +1209,7 @@ function buildSafetyText(record) {
 // linkKind は "flight"（飛行記録側）／"defect"（不具合側）／
 // "aircraft"（機体ヘッダ側）。重複排除キーは様式3と同じ
 // recordLabel＋fieldLabel＋char＋recordId＋aircraftId。
-export function checkGlyphsForForm1Groups(groups) {
+export function checkGlyphsForForm1Groups(groups, safetyItems = []) {
   const entries = [];
   const seen = new Set();
 
@@ -1309,6 +1308,17 @@ export function checkGlyphsForForm1Groups(groups) {
       scan(defect.actionDescription, recordLabel, "処置内容", "defect", defect.id, aircraft.id);
       scan(defect.confirmedBy, recordLabel, "確認者", "defect", defect.id, aircraft.id);
     }
+  }
+
+  for (const item of safetyItems ?? []) {
+    const recordLabel = `日単位安全事項（${formatDateJP(item.date)}）`;
+    const recordId = item.flightRecordIds?.[0] ?? "";
+    scan("安全に影響した事項", recordLabel, "見出し", "flight", recordId, "");
+    scan("日付", recordLabel, "日付", "flight", recordId, "");
+    scan("内容", recordLabel, "内容", "flight", recordId, "");
+    scan("対応", recordLabel, "対応", "flight", recordId, "");
+    scan(item.content, recordLabel, "内容", "flight", recordId, "");
+    scan(item.response, recordLabel, "対応", "flight", recordId, "");
   }
 
   return entries;
@@ -1474,8 +1484,38 @@ function buildForm1DefectsSection(defects, tx, groupLabel) {
   ];
 }
 
+
+function buildForm1DailySafetySection(safetyItems, tx) {
+  if (!Array.isArray(safetyItems) || safetyItems.length === 0) return [];
+  const body = [
+    [{
+      text: tx("安全に影響した事項"),
+      colSpan: 3,
+      fontSize: 11,
+      bold: true,
+      color: NAVY,
+      border: [false, false, false, false],
+      margin: [0, 4, 0, 4]
+    }, {}, {}],
+    ["日付", "内容", "対応"].map(label => ({
+      text: tx(label), bold: true, fillColor: HEADER_FILL, fontSize: 8.5
+    }))
+  ];
+  for (const item of safetyItems) {
+    body.push([
+      { text: tx(formatDateSlash(item.date)), fontSize: 9 },
+      { text: tx(item.content), fontSize: 9 },
+      { text: tx(item.response), fontSize: 9 }
+    ]);
+  }
+  return [{
+    table: { widths: [58, "*", "*"], headerRows: 2, dontBreakRows: true, body },
+    margin: [0, 0, 0, 8]
+  }];
+}
+
 export function buildForm1DocDefinition(data, options = {}) {
-  const { aircraft, records, defects, headerSource } = data;
+  const { aircraft, records, defects, headerSource, safetyItems = [] } = data;
   const orientation = resolveOrientation(options);
   const tx = createTextReplacer(options.replacedChars);
   const generatedAtText = resolveGeneratedAtText(options);
@@ -1492,6 +1532,7 @@ export function buildForm1DocDefinition(data, options = {}) {
     content.push(buildForm1FlightsTable(records, tx, null, aircraft?.initialTotalFlightMinutes));
   }
   content.push(...buildForm1DefectsSection(defects, tx, null));
+  content.push(...buildForm1DailySafetySection(safetyItems, tx));
 
   return {
     pageSize: "A4",
@@ -1524,6 +1565,7 @@ export function buildBulkForm1DocDefinition(groups, options = {}) {
     }
     content.push(...buildForm1DefectsSection(group.defects, tx, groupLabel));
   });
+  content.push(...buildForm1DailySafetySection(options.safetyItems ?? [], tx));
 
   return {
     pageSize: "A4",
