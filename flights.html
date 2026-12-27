@@ -2,14 +2,23 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#172B49">
   <title>DER FLIGHT LOG｜飛行記録</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="./quick-log.css">
+  <link rel="stylesheet" href="./quick-log-v2.css?v=20261227-2">
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+          .then(registration => registration.update())
+          .catch(() => {});
+      });
+    }
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -45,7 +54,7 @@
       <div id="flightEntryHeading" class="section-heading flight-entry-heading">
         <h1>飛行記録</h1>
         <div class="flight-entry-actions">
-          <a class="primary flight-entry-button" href="./quick-log.html">フライト開始</a>
+          <a class="primary flight-entry-button" href="./quick-log-v2.html?start=1&rev=20261227-2">フライト開始</a>
           <button type="button" id="newFlightButton" class="primary flight-entry-button">＋ 飛行記録を作成</button>
         </div>
       </div>
