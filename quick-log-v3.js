@@ -16,7 +16,7 @@ const INSPECTION_ITEMS = [
   { key: "item9", name: "バッテリー、燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
 ];
 const RESULTS = ["正常", "異常", "該当なし", "その他・手動で入れる"];
-const PAGE_MODE = new URLSearchParams(window.location.search).get("mode") === "prep" ? "prep" : "flight";
+const PAGE_MODE = document.getElementById("quickScreen")?.dataset.mode === "prep" || new URLSearchParams(window.location.search).get("mode") === "prep" ? "prep" : "flight";
 let db;
 let state = null;
 let aircraft = [];
@@ -594,6 +594,10 @@ async function saveInspection() {
   render();
 }
 async function requestTakeoff() {
+  if (PAGE_MODE === "prep") {
+    showWarning("離陸は「フライト」画面で操作してください。");
+    return;
+  }
   const missing = missingFlightRequirements();
   if (missing.length) {
     showWarning("離陸できません。" + missing.join("・") + "を入力／選択してください。");
@@ -605,7 +609,6 @@ async function requestTakeoff() {
     state.inspectionSkipped = true;
     state.inspectionSkippedDate = tokyoDate();
   }
-    state.inspectionSkippedDate = tokyoDate();
   await takeoff();
 }
 async function takeoff() {
@@ -687,6 +690,10 @@ async function correctFlight(changes, reason="訂正／変更") {
   state.takeoffAt=updated.takeoffAt; await saveState(state); render();
 }
 async function land() {
+  if (PAGE_MODE === "prep") {
+    showWarning("着陸は「フライト」画面で操作してください。");
+    return;
+  }
   if(actionBusy) return;
   actionBusy=true;
   try {
