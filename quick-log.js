@@ -305,7 +305,6 @@ function renderSetupPilot() {
     manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickPilot(input.value)));
     root.append(manual);
   }
-  addBackButton(root, "pilot", "最初に戻る");
   setScreen(root);
 }
 function renderSetupAircraft() {
