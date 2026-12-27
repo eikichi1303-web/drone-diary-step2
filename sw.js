@@ -64,10 +64,8 @@ self.addEventListener("install", event => {
           await cache.put(file, response);
         })
       );
-    })
+    }).then(() => self.skipWaiting())
   );
-
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", event => {
