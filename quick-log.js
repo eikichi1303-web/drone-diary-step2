@@ -1,0 +1,434 @@
+import { openStep2Database, requestResult, transactionDone } from "./db.js";
+import { calculateAircraftTotalFlightMinutes, computeSavedTotals, getMaximumAllowedFlightMinutes } from "./flightTime.js";
+
+const $ = id => document.getElementById(id);
+const INSPECTION_ITEMS = [
+  { key: "item1", name: "機体全般" },
+  { key: "item2", name: "プロペラ" },
+  { key: "item3", name: "フレーム" },
+  { key: "item4", name: "通信系統" },
+  { key: "item5", name: "推進系統" },
+  { key: "item6", name: "電源系統" },
+  { key: "item7", name: "自動制御系統" },
+  { key: "item8", name: "操縦装置" },
+  { key: "item9", name: "バッテリー・燃料" }
+];
+const RESULTS = ["正常", "異常", "該当なし", "その他・手動で入れる"];
+let db;
+let state = null;
+let aircraft = [];
+let pilots = [];
+let actionBusy = false;
+let timerId = null;
+
+function uuid() { return crypto.randomUUID(); }
+function nowISO() { return new Date().toISOString(); }
+function tokyoDate(iso = nowISO()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date(iso));
+}
+function timeInputValue(iso) {
+  const d = new Date(iso);
+  const parts = new Intl.DateTimeFormat("sv-SE", { timeZone:"Asia/Tokyo", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).format(d);
+  return parts.replace(" ", "T");
+}
+function txDone(tx) { return transactionDone(tx); }
+async function getSetting() {
+  const tx = db.transaction(["appSettings"], "readonly");
+  const row = await requestResult(tx.objectStore("appSettings").get("quickLogState"));
+  await txDone(tx);
+  return row?.value || null;
+}
+async function saveState(next) {
+  state = next;
+  const tx = db.transaction(["appSettings"], "readwrite");
+  tx.objectStore("appSettings").put({ id:"quickLogState", value: next });
+  await txDone(tx);
+}
+async function getMasters() {
+  const tx = db.transaction(["aircraft","pilots"], "readonly");
+  const [a,p] = await Promise.all([
+    requestResult(tx.objectStore("aircraft").getAll()),
+    requestResult(tx.objectStore("pilots").getAll())
+  ]);
+  await txDone(tx);
+  aircraft = a.filter(x => x.status === "使用中");
+  pilots = p.filter(x => x.status === "使用中");
+}
+function selectedAircraft() { return aircraft.find(x => x.id === state.aircraftId); }
+function selectedPilot() { return pilots.find(x => x.id === state.pilotId); }
+function setStatus(value) { $("quickStatus").textContent = value || ""; }
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "hidden") node.hidden = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2).toLowerCase(), v);
+    else node.setAttribute(k, v);
+  }
+  if (text !== "") node.textContent = text;
+  return node;
+}
+function button(label, className, handler, disabled = false) {
+  const b = el("button", { type:"button", class:className }, label);
+  b.disabled = disabled || actionBusy;
+  b.addEventListener("click", handler);
+  return b;
+}
+function renderIdentity() {
+  const a = selectedAircraft();
+  const p = selectedPilot();
+  $("quickAircraft").textContent = a?.name || "";
+  $("quickLocationPurpose").textContent = [state.location || "", state.purpose || ""].filter(Boolean).join("｜");
+  $("quickPilot").textContent = p?.name || "";
+  $("quickIdentity").hidden = !a && !state.location && !state.purpose;
+}
+function renderEdit() {
+  const details = el("details", { class:"quick-edit" });
+  details.append(el("summary", {}, "訂正／変更"));
+  const grid = el("div", { class:"form-grid" });
+  const aircraftLabel = el("label", {}, "機体");
+  const aircraftSelect = el("select");
+  aircraftSelect.add(new Option("", ""));
+  aircraft.forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
+  aircraftSelect.value = state.aircraftId || "";
+  aircraftSelect.addEventListener("change", async () => { state.aircraftId = aircraftSelect.value; await saveState(state); render(); });
+  aircraftLabel.append(aircraftSelect);
+  const pilotLabel = el("label", {}, "操縦者");
+  const pilotSelect = el("select");
+  pilotSelect.add(new Option("", ""));
+  pilots.forEach(p => pilotSelect.add(new Option(p.name, p.id)));
+  pilotSelect.value = state.pilotId || "";
+  pilotSelect.addEventListener("change", async () => { state.pilotId = pilotSelect.value; await saveState(state); render(); });
+  pilotLabel.append(pilotSelect);
+  const locationLabel = el("label", {}, "場所");
+  const locationInput = el("input", { type:"text", maxlength:"1000", value:state.location || "" });
+  locationInput.addEventListener("change", async () => { state.location = locationInput.value.trim(); await saveState(state); renderIdentity(); });
+  locationLabel.append(locationInput);
+  const purposeLabel = el("label", {}, "目的");
+  const purposeInput = el("input", { type:"text", maxlength:"1000", value:state.purpose || "" });
+  purposeInput.addEventListener("change", async () => { state.purpose = purposeInput.value.trim(); await saveState(state); renderIdentity(); });
+  purposeLabel.append(purposeInput);
+  grid.append(aircraftLabel,pilotLabel,locationLabel,purposeLabel);
+  details.append(grid);
+  return details;
+}
+function setScreen(node) {
+  const target = $("quickScreen");
+  target.replaceChildren(node);
+  target.append(renderEdit());
+  renderIdentity();
+}
+function renderIdle() {
+  const root = el("div");
+  root.append(button("前回と同じ", "quick-secondary-button", async () => {
+    const last = state.lastPreset || {};
+    state.aircraftId = last.aircraftId || state.aircraftId || "";
+    state.pilotId = last.pilotId || state.pilotId || "";
+    state.location = last.location || state.location || "";
+    state.purpose = last.purpose || state.purpose || "";
+    await saveState(state); render();
+  }));
+  const check = el("div", { class:"quick-summary" }, state.inspectionId ? "飛行前点検（日常点検）　済" : "飛行前点検（日常点検）　未実施");
+  root.append(check);
+  root.append(button("飛行前点検（日常点検）　未実施／済", "quick-small-button", () => beginInspection()));
+  root.append(button("離陸", "primary quick-main-button", () => requestTakeoff()));
+  setScreen(root);
+}
+function beginInspection() {
+  state.phase = "preflight";
+  state.inspectionStep = 0;
+  state.inspectionResults = {};
+  state.inspectionDetails = {};
+  saveState(state).then(render);
+}
+function renderInspection() {
+  const root = el("div");
+  const i = state.inspectionStep;
+  root.append(el("div", { class:"quick-progress" }, `飛行前点検 ${i+1} / 9`));
+  root.append(el("div", { class:"quick-question" }, INSPECTION_ITEMS[i].name));
+  const choices = el("div", { class:"quick-choice" });
+  RESULTS.forEach(result => choices.append(button(result, "subtle", () => {
+    state.inspectionResults[INSPECTION_ITEMS[i].key] = result;
+    if (result === "異常" || result === "その他・手動で入れる") {
+      renderInspectionDetail();
+    } else {
+      state.inspectionDetails[INSPECTION_ITEMS[i].key] = "";
+      nextInspection();
+    }
+  })));
+  root.append(choices);
+  const detail = el("div", { id:"inspectionDetail", class:"quick-detail", hidden:true });
+  root.append(detail);
+  const previous = button("訂正／変更", "quick-link-button", () => { state.inspectionStep = Math.max(0, i-1); render(); });
+  root.append(previous);
+  setScreen(root);
+}
+function renderInspectionDetail() {
+  const i = state.inspectionStep, key = INSPECTION_ITEMS[i].key;
+  const detail = $("inspectionDetail");
+  if (!detail) return;
+  detail.hidden = false;
+  detail.replaceChildren();
+  const input = el("textarea", { maxlength:"1000", placeholder:"" });
+  input.value = state.inspectionDetails[key] || "";
+  detail.append(input);
+  detail.append(button("次へ", "primary quick-secondary-button", async () => {
+    if (!input.value.trim()) return;
+    state.inspectionDetails[key] = input.value.trim();
+    await nextInspection();
+  }));
+}
+async function nextInspection() {
+  if (state.inspectionStep < 8) state.inspectionStep++;
+  else {
+    await saveInspection();
+    return;
+  }
+  await saveState(state);
+  render();
+}
+async function saveInspection() {
+  const a = selectedAircraft(), p = selectedPilot();
+  if (!a || !p || !state.location) return;
+  const results = {};
+  INSPECTION_ITEMS.forEach(item => {
+    results[item.key] = { result:state.inspectionResults[item.key], remark:state.inspectionDetails[item.key] || "" };
+  });
+  const now = nowISO();
+  const tx = db.transaction(["inspections","flightRecords","aircraft"], "readwrite");
+  const records = await requestResult(tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(a.id)));
+  const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(a.id));
+  const pilotRecord = await requestResult(tx.objectStore("pilots").get(p.id));
+  if (!aircraftRecord || !pilotRecord) { tx.abort(); return; }
+  const inspection = {
+    id:uuid(), aircraftId:a.id,
+    totalFlightMinutesAtInspection:calculateAircraftTotalFlightMinutes(aircraftRecord, records),
+    date:tokyoDate(now), place:state.location, pilotId:p.id, inspectorName:pilotRecord.name || "",
+    results, notes:"", revision:1, createdAt:now, updatedAt:now, quickLog:true
+  };
+  tx.objectStore("inspections").add(inspection);
+  await txDone(tx);
+  state.inspectionId = inspection.id;
+  state.inspectionAt = now;
+  state.phase = "idle";
+  state.inspectionStep = 0;
+  await saveState(state);
+  setStatus("点検完了");
+  render();
+  const root = $("quickScreen");
+  const done = el("div");
+  done.append(el("div", { class:"quick-summary" }, "点検完了"));
+  done.append(button("離陸画面へ", "primary quick-secondary-button", () => render()));
+  root.replaceChildren(done, renderEdit());
+}
+async function requestTakeoff() {
+  if (actionBusy) return;
+  if (!state.aircraftId || !state.pilotId || !state.location || !state.purpose) return;
+  if (!state.inspectionId || state.inspectionAt && tokyoDate(state.inspectionAt) !== tokyoDate()) {
+    const root = el("div");
+    root.append(el("div", { class:"quick-summary" }, "点検が未記録です"));
+    root.append(button("点検する", "primary quick-secondary-button", () => beginInspection()));
+    root.append(button("未記録のまま離陸", "subtle quick-secondary-button", () => takeoff()));
+    setScreen(root);
+    return;
+  }
+  await takeoff();
+}
+async function takeoff() {
+  if (actionBusy) return;
+  actionBusy = true;
+  try {
+    const a = selectedAircraft(), p = selectedPilot();
+    if (!a || !p) return;
+    const now = nowISO(), id = uuid();
+    const record = {
+      id, aircraftId:a.id, pilotId:p.id, purpose:state.purpose, route:"", waypoints:"",
+      prohibitedAirspace:"", flightMethod:"", takeoffLocation:state.location, landingLocation:state.location,
+      takeoffAt:now, landingAt:"", safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:"",
+      flightMinutes:null, manuallyAdjusted:false, aircraftSnapshot:null, pilotSnapshot:null,
+      status:"飛行中", revision:1, createdAt:now, updatedAt:now, completedAt:"", cancelledAt:"", cancelReason:"",
+      quickLog:true, preflightInspectionId:state.inspectionId || ""
+    };
+    const tx = db.transaction(["flightRecords","aircraft","pilots","appSettings"], "readwrite");
+    const [ar,pr] = await Promise.all([
+      requestResult(tx.objectStore("aircraft").get(a.id)),
+      requestResult(tx.objectStore("pilots").get(p.id))
+    ]);
+    if (!ar || ar.status !== "使用中" || !pr || pr.status !== "使用中") { tx.abort(); return; }
+    record.aircraftSnapshot = { name:ar.name || "", registrationMark:ar.registrationMark || "", aircraftType:ar.aircraftType || "", model:ar.model || "", typeCertificationNumber:ar.typeCertificationNumber || "", hasAircraftCertification:Boolean(ar.hasAircraftCertification), aircraftCertificationClass:ar.aircraftCertificationClass || "", aircraftCertificationNumber:ar.aircraftCertificationNumber || "", manufacturer:ar.manufacturer || "", serialNumber:ar.serialNumber || "" };
+    record.pilotSnapshot = { name:pr.name || "", hasLicense:Boolean(pr.hasLicense), licenseType:pr.licenseType || "", licenseNumber:pr.licenseNumber || "" };
+    tx.objectStore("flightRecords").add(record);
+    state.phase = "flying"; state.currentFlightId = id; state.takeoffAt = now;
+    state.lastPreset = { aircraftId:a.id, pilotId:p.id, location:state.location, purpose:state.purpose };
+    state.undo = { kind:"takeoff", recordId:id, updatedAt:now };
+    tx.objectStore("appSettings").put({ id:"quickLogState", value:state });
+    await txDone(tx);
+    setStatus("");
+  } finally { actionBusy = false; render(); }
+}
+function renderFlying() {
+  const root = el("div");
+  root.append(el("div", { class:"quick-time-meta" }, `離陸時刻　${timeInputValue(state.takeoffAt).replace("T"," ")}`));
+  root.append(el("div", { id:"quickElapsed", class:"quick-elapsed" }, elapsedText()));
+  root.append(button("着陸", "primary quick-main-button", () => land()));
+  root.append(button("訂正／変更", "quick-link-button", () => renderCorrection()));
+  setScreen(root);
+  if (timerId) clearInterval(timerId);
+  timerId = setInterval(() => { const n=$("quickElapsed"); if(n) n.textContent=elapsedText(); },1000);
+}
+function elapsedText() {
+  const sec = Math.max(0, Math.floor((Date.now()-new Date(state.takeoffAt).getTime())/1000));
+  const h=String(Math.floor(sec/3600)).padStart(2,"0"), m=String(Math.floor(sec%3600/60)).padStart(2,"0"), s=String(sec%60).padStart(2,"0");
+  return `${h}:${m}:${s}`;
+}
+function renderCorrection() {
+  const root=el("div");
+  const label=el("label",{},"離陸時刻");
+  const input=el("input",{type:"datetime-local",value:timeInputValue(state.takeoffAt)});
+  label.append(input); root.append(label);
+  root.append(button("保存", "primary quick-secondary-button", async()=>{
+    const newAt=new Date(input.value).toISOString();
+    await correctFlight({takeoffAt:newAt});
+  }));
+  root.append(button("取り消す", "quick-link-button", ()=>undo()));
+  setScreen(root);
+}
+async function correctFlight(changes, reason="訂正／変更") {
+  const tx=db.transaction(["flightRecords","editHistories"],"readwrite");
+  const store=tx.objectStore("flightRecords"), current=await requestResult(store.get(state.currentFlightId));
+  if(!current || current.status!=="飛行中"){tx.abort();return;}
+  const updated={...current,...changes,updatedAt:nowISO(),revision:(current.revision||1)+1};
+  store.put(updated);
+  tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:reason});
+  await txDone(tx);
+  state.takeoffAt=updated.takeoffAt; await saveState(state); render();
+}
+async function land() {
+  if(actionBusy) return;
+  actionBusy=true;
+  try {
+    const now=nowISO(), tx=db.transaction(["flightRecords","aircraft"],"readwrite");
+    const store=tx.objectStore("flightRecords"), current=await requestResult(store.get(state.currentFlightId));
+    if(!current || current.status!=="飛行中"){tx.abort();return;}
+    const minutes=getMaximumAllowedFlightMinutes(current.takeoffAt,now);
+    if(minutes===null){tx.abort();return;}
+    const updated={...current,landingAt:now,landingLocation:current.takeoffLocation,flightMinutes:minutes,status:"完了",completedAt:now,updatedAt:now,revision:(current.revision||1)+1};
+    store.put(updated);
+    const ar=await requestResult(tx.objectStore("aircraft").get(current.aircraftId));
+    if(ar){
+      const all=await requestResult(store.index("aircraftId").getAll(IDBKeyRange.only(ar.id)));
+      const totals=computeSavedTotals(ar,all.map(r=>r.id===updated.id?updated:r));
+      for(const r of all){ if(totals.has(r.id)){const v=totals.get(r.id); if(r.id===updated.id) updated.totalFlightMinutesAtCompletion=v; else if(r.totalFlightMinutesAtCompletion!==v) store.put({...r,totalFlightMinutesAtCompletion:v});}}
+      store.put(updated);
+    }
+    state.phase="landed"; state.landedAt=now; state.undo={kind:"landing",recordId:current.id,updatedAt:updated.updatedAt,before:current};
+    await txDone(tx);
+    await saveState(state);
+  } finally {actionBusy=false;render();}
+}
+function renderLanded() {
+  const root=el("div");
+  root.append(el("div",{class:"quick-summary"},"今回の飛行時間　保存済み"));
+  root.append(button("離陸（続ける）","primary quick-main-button",async()=>{
+    state.phase="idle"; state.currentFlightId=""; state.takeoffAt=""; state.undo=null;
+    state.inspectionId=""; state.inspectionAt="";
+    await saveState(state); render();
+  }));
+  root.append(button("完了","quick-secondary-button",()=>{state.phase="completion";saveState(state).then(render);}));
+  root.append(button("異常があった","quick-link-button",()=>renderAbnormal()));
+  root.append(button("訂正／変更","quick-link-button",()=>renderLandedCorrection()));
+  setScreen(root);
+}
+function renderAbnormal() {
+  const root=el("div"), area=el("textarea",{maxlength:"3000"});
+  root.append(area);
+  root.append(button("保存","primary quick-secondary-button",async()=>{
+    if(!area.value.trim()) return;
+    const tx=db.transaction(["flightRecords"],"readwrite");
+    const store=tx.objectStore("flightRecords"), current=await requestResult(store.get(state.currentFlightId));
+    if(!current){tx.abort();return;}
+    store.put({...current,flightAbnormal:true,flightAbnormalDetails:area.value.trim(),updatedAt:nowISO()});
+    await txDone(tx); render();
+  }));
+  setScreen(root);
+}
+function renderLandedCorrection() {
+  const root=el("div");
+  const takeoff=el("label",{},"離陸時刻"); const ti=el("input",{type:"datetime-local",value:timeInputValue(state.takeoffAt)}); takeoff.append(ti);
+  root.append(takeoff);
+  root.append(button("保存","primary quick-secondary-button",async()=>{
+    const tx=db.transaction(["flightRecords","editHistories"],"readwrite"), store=tx.objectStore("flightRecords");
+    const current=await requestResult(store.get(state.currentFlightId)); if(!current){tx.abort();return;}
+    const newAt=new Date(ti.value).toISOString(), updated={...current,takeoffAt:newAt,flightMinutes:getMaximumAllowedFlightMinutes(newAt,current.landingAt),updatedAt:nowISO(),revision:(current.revision||1)+1};
+    store.put(updated); tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:"訂正／変更"});
+    await txDone(tx); state.takeoffAt=newAt; await saveState(state); render();
+  }));
+  setScreen(root);
+}
+function renderCompletion() {
+  const root=el("div");
+  root.append(el("div",{class:"quick-question"},"安全に影響した事項はありましたか"));
+  root.append(button("いいえ","primary quick-secondary-button",()=>finishSafety(false)));
+  root.append(button("はい","subtle quick-secondary-button",()=>renderSafetyDetails()));
+  setScreen(root);
+}
+function renderSafetyDetails() {
+  const root=el("div"), content=el("textarea",{maxlength:"3000"}), response=el("textarea",{maxlength:"3000"});
+  root.append(el("label",{},"内容"),content,el("label",{},"対応"),response);
+  root.append(button("保存して完了","primary quick-secondary-button",()=>{
+    if(!content.value.trim()||!response.value.trim()) return;
+    finishSafety(true,content.value.trim(),response.value.trim());
+  }));
+  setScreen(root);
+}
+async function finishSafety(hasIssue,content="",response="") {
+  const tx=db.transaction(["appSettings","flightRecords"],"readwrite");
+  const store=tx.objectStore("flightRecords");
+  const records=await requestResult(store.getAll());
+  const today=tokyoDate();
+  const ids=records.filter(r=>r.quickLog && tokyoDate(r.takeoffAt)===today && r.status==="完了").map(r=>r.id);
+  const safety={id:"quickLogSafety:"+today,date:today,hasIssue,content,response,flightRecordIds:ids,completedAt:nowISO()};
+  tx.objectStore("appSettings").put(safety);
+  await txDone(tx);
+  const minutes=records.filter(r=>r.quickLog && tokyoDate(r.takeoffAt)===today && r.status==="完了").reduce((sum,r)=>sum+(Number(r.flightMinutes)||0),0);
+  state.phase="idle"; state.currentFlightId=""; state.takeoffAt=""; state.undo=null;
+  await saveState(state);
+  const root=el("div"); root.append(el("div",{class:"quick-summary"},"保存完了"));
+  root.append(el("div",{class:"quick-summary"},`本日の合計時間　${Math.floor(minutes/60)}時間${minutes%60}分`));
+  setScreen(root);
+}
+async function undo() {
+  if(!state.undo || actionBusy) return;
+  const action=state.undo, tx=db.transaction(["flightRecords","editHistories"],"readwrite"), store=tx.objectStore("flightRecords");
+  const current=await requestResult(store.get(action.recordId));
+  if(!current || current.updatedAt!==action.updatedAt){tx.abort();return;}
+  if(action.kind==="takeoff"){
+    const cancelled={...current,status:"取消し済み",cancelledAt:nowISO(),cancelReason:"誤操作として取消",updatedAt:nowISO()};
+    store.put(cancelled);
+    tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:cancelled,editedAt:nowISO(),editReason:"誤操作として取消"});
+    state.phase="idle";state.currentFlightId="";state.takeoffAt="";
+  } else if(action.kind==="landing"){
+    store.put({...action.before,updatedAt:nowISO()});
+    state.phase="flying";state.takeoffAt=action.before.takeoffAt;
+  }
+  await txDone(tx);state.undo=null;await saveState(state);render();
+}
+function render() {
+  if(timerId){clearInterval(timerId);timerId=null;}
+  $("quickUndoWrap").hidden=!state.undo;
+  if(state.undo) $("quickUndo").onclick=undo;
+  renderIdentity();
+  if(state.phase==="preflight") renderInspection();
+  else if(state.phase==="flying") renderFlying();
+  else if(state.phase==="landed") renderLanded();
+  else if(state.phase==="completion") renderCompletion();
+  else renderIdle();
+}
+async function initialize() {
+  db=await openStep2Database();
+  await getMasters();
+  state=await getSetting() || {phase:"idle",aircraftId:aircraft[0]?.id||"",pilotId:pilots[0]?.id||"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
+  if(!state.phase) state.phase="idle";
+  render();
+}
+initialize().catch(()=>setStatus(""));
