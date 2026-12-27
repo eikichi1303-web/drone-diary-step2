@@ -78,7 +78,27 @@ async function getMasters() {
 }
 function selectedAircraft() { return aircraft.find(x => x.id === state.aircraftId); }
 function selectedPilot() { return pilots.find(x => x.id === state.pilotId); }
-function setStatus(value) { $("quickStatus").textContent = value || ""; }
+function setStatus(value) {
+  const status = $("quickStatus");
+  status.textContent = value || "";
+  if (!value) status.setAttribute("role", "status");
+}
+function showWarning(message) {
+  setStatus(message);
+  $("quickStatus").setAttribute("role", "alert");
+}
+function addGuide(root, message) {
+  root.prepend(el("p", { class:"quick-guide" }, message));
+}
+function missingFlightRequirements() {
+  const missing = [];
+  if (!selectedAircraft()) missing.push("機体");
+  if (!selectedPilot()) missing.push("操縦者");
+  if (!String(state.location || "").trim()) missing.push("場所");
+  if (!String(state.purpose || "").trim()) missing.push("目的");
+  if (!canUseSelectedAircraft() && selectedAircraft()) missing.push("この機体を使うにはライセンスが必要です");
+  return missing;
+}
 function el(tag, attrs = {}, text = "") {
   const node = document.createElement(tag);
   for (const [k,v] of Object.entries(attrs)) {
@@ -92,8 +112,19 @@ function el(tag, attrs = {}, text = "") {
 }
 function button(label, className, handler, disabled = false) {
   const b = el("button", { type:"button", class:className }, label);
-  b.disabled = disabled || actionBusy;
-  b.addEventListener("click", handler);
+  b.addEventListener("click", async event => {
+    if (actionBusy) {
+      event.preventDefault();
+      showWarning("処理中です。完了してからもう一度押してください。");
+      return;
+    }
+    if (disabled) {
+      event.preventDefault();
+      showWarning("現在は操作できません。画面の説明を確認してください。");
+      return;
+    }
+    await handler(event);
+  });
   return b;
 }
 function renderIdentity() {
@@ -183,6 +214,7 @@ function setScreen(node) {
 }
 function renderIdle() {
   const root = el("div");
+  addGuide(root, "機体・操縦者・場所・目的を確認し、必要なら飛行前点検をしてから「離陸」を押してください。");
   root.append(button("前回と同じ", "quick-secondary-button", async () => {
     const last = state.lastPreset || {};
     const lastAircraftId = last.aircraftId && aircraft.some(a => a.id === last.aircraftId) && (paidLicense || last.aircraftId === firstAircraftId) ? last.aircraftId : "";
@@ -199,7 +231,18 @@ function renderIdle() {
   setScreen(root);
 }
 function beginInspection() {
-  if (!canUseSelectedAircraft()) return;
+  const missing = [];
+  if (!selectedAircraft()) missing.push("機体");
+  if (!selectedPilot()) missing.push("操縦者");
+  if (!String(state.location || "").trim()) missing.push("場所");
+  if (missing.length) {
+    showWarning("点検を始められません。" + missing.join("・") + "を入力してください。");
+    return;
+  }
+  if (!canUseSelectedAircraft()) {
+    showWarning("この機体では点検を開始できません。利用できる機体を選んでください。");
+    return;
+  }
   state.phase = "preflight";
   state.inspectionStep = 0;
   state.inspectionResults = {};
@@ -208,6 +251,7 @@ function beginInspection() {
 }
 function renderInspection() {
   const root = el("div");
+  addGuide(root, "表示された項目を確認し、状態を選んでください。異常やその他を選んだ場合は内容を入力して次へ進みます。");
   const i = state.inspectionStep;
   root.append(el("div", { class:"quick-progress" }, `飛行前点検 ${i+1} / 9`));
   root.append(el("div", { class:"quick-question" }, INSPECTION_ITEMS[i].name));
@@ -238,7 +282,10 @@ function renderInspectionDetail() {
   input.value = state.inspectionDetails[key] || "";
   detail.append(input);
   detail.append(button("次へ", "primary quick-secondary-button", async () => {
-    if (!input.value.trim()) return;
+    if (!input.value.trim()) {
+      showWarning("内容を入力してから「次へ」を押してください。");
+      return;
+    }
     state.inspectionDetails[key] = input.value.trim();
     await nextInspection();
   }));
@@ -254,7 +301,14 @@ async function nextInspection() {
 }
 async function saveInspection() {
   const a = selectedAircraft(), p = selectedPilot();
-  if (!a || !p || !state.location) return;
+  const missing = [];
+  if (!a) missing.push("機体");
+  if (!p) missing.push("操縦者");
+  if (!String(state.location || "").trim()) missing.push("場所");
+  if (missing.length) {
+    showWarning("点検を保存できません。" + missing.join("・") + "を入力してください。");
+    return;
+  }
   const results = {};
   INSPECTION_ITEMS.forEach(item => {
     results[item.key] = { result:state.inspectionResults[item.key], remark:state.inspectionDetails[item.key] || "" };
@@ -264,7 +318,11 @@ async function saveInspection() {
   const records = await requestResult(tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(a.id)));
   const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(a.id));
   const pilotRecord = await requestResult(tx.objectStore("pilots").get(p.id));
-  if (!aircraftRecord || !pilotRecord) { tx.abort(); return; }
+  if (!aircraftRecord || !pilotRecord) {
+    tx.abort();
+    showWarning("点検を保存できません。機体または操縦者を確認してください。");
+    return;
+  }
   const inspection = {
     id:uuid(), aircraftId:a.id,
     totalFlightMinutesAtInspection:calculateAircraftTotalFlightMinutes(aircraftRecord, records),
@@ -282,13 +340,26 @@ async function saveInspection() {
   render();
   const root = $("quickScreen");
   const done = el("div");
+  addGuide(done, "点検を記録しました。「離陸画面へ」を押して次に進んでください。");
   done.append(el("div", { class:"quick-summary" }, "点検完了"));
   done.append(button("離陸画面へ", "primary quick-secondary-button", () => render()));
   root.replaceChildren(done, renderEdit());
 }
 async function requestTakeoff() {
-  if (actionBusy) return;
-  if (!state.aircraftId || !state.pilotId || !state.location || !state.purpose || !canUseSelectedAircraft()) return;
+  const missing = missingFlightRequirements();
+  if (missing.length) {
+    showWarning("離陸できません。" + missing.join("・") + "を入力／選択してください。");
+    return;
+  }
+  if (!state.inspectionId) {
+    const root = el("div");
+    addGuide(root, "飛行前点検を記録してから離陸できます。未記録のまま進む場合は、下の選択肢から進めてください。");
+    root.append(el("div", { class:"quick-summary" }, "点検が未記録です"));
+    root.append(button("点検する", "primary quick-secondary-button", () => beginInspection()));
+    root.append(button("未記録のまま離陸", "subtle quick-secondary-button", () => takeoff()));
+    setScreen(root);
+    return;
+  }
   await takeoff();
 }
 async function takeoff() {
@@ -296,7 +367,10 @@ async function takeoff() {
   actionBusy = true;
   try {
     const a = selectedAircraft(), p = selectedPilot();
-    if (!a || !p) return;
+    if (!a || !p) {
+      showWarning("離陸できません。機体と操縦者を選んでください。");
+      return;
+    }
     const now = nowISO(), id = uuid();
     const record = {
       id, aircraftId:a.id, pilotId:p.id, purpose:state.purpose, route:"", waypoints:"",
@@ -311,7 +385,11 @@ async function takeoff() {
       requestResult(tx.objectStore("aircraft").get(a.id)),
       requestResult(tx.objectStore("pilots").get(p.id))
     ]);
-    if (!ar || ar.status !== "使用中" || !pr || pr.status !== "使用中") { tx.abort(); return; }
+    if (!ar || ar.status !== "使用中" || !pr || pr.status !== "使用中") {
+      tx.abort();
+      showWarning("離陸できません。機体と操縦者が使用中か確認してください。");
+      return;
+    }
     record.aircraftSnapshot = { name:ar.name || "", registrationMark:ar.registrationMark || "", aircraftType:ar.aircraftType || "", model:ar.model || "", typeCertificationNumber:ar.typeCertificationNumber || "", hasAircraftCertification:Boolean(ar.hasAircraftCertification), aircraftCertificationClass:ar.aircraftCertificationClass || "", aircraftCertificationNumber:ar.aircraftCertificationNumber || "", manufacturer:ar.manufacturer || "", serialNumber:ar.serialNumber || "" };
     record.pilotSnapshot = { name:pr.name || "", hasLicense:Boolean(pr.hasLicense), licenseType:pr.licenseType || "", licenseNumber:pr.licenseNumber || "" };
     tx.objectStore("flightRecords").add(record);
@@ -325,6 +403,7 @@ async function takeoff() {
 }
 function renderFlying() {
   const root = el("div");
+  addGuide(root, "飛行中です。着陸したら「着陸」を押してください。記録内容を直す場合は「訂正／変更」を押します。");
   root.append(el("div", { class:"quick-time-meta" }, `離陸時刻　${timeInputValue(state.takeoffAt).replace("T"," ")}`));
   root.append(el("div", { id:"quickElapsed", class:"quick-elapsed" }, elapsedText()));
   root.append(button("着陸", "primary quick-main-button", () => land()));
@@ -340,6 +419,7 @@ function elapsedText() {
 }
 function renderCorrection() {
   const root=el("div");
+  addGuide(root, "離陸時刻を確認・修正し、「保存」を押してください。");
   const label=el("label",{},"離陸時刻");
   const input=el("input",{type:"datetime-local",value:timeInputValue(state.takeoffAt)});
   label.append(input); root.append(label);
@@ -385,6 +465,7 @@ async function land() {
 }
 function renderLanded() {
   const root=el("div");
+  addGuide(root, "着陸を記録しました。続けて飛ぶ場合は「離陸（続ける）」、今日の記録を終える場合は「完了」を押してください。");
   root.append(el("div",{class:"quick-summary"},"今回の飛行時間　保存済み"));
   root.append(button("離陸（続ける）","primary quick-main-button",async()=>{
     state.phase="idle"; state.currentFlightId=""; state.takeoffAt=""; state.undo=null;
@@ -398,9 +479,13 @@ function renderLanded() {
 }
 function renderAbnormal() {
   const root=el("div"), area=el("textarea",{maxlength:"3000"});
+  addGuide(root, "飛行中に気づいた異常の内容を入力して保存してください。");
   root.append(area);
   root.append(button("保存","primary quick-secondary-button",async()=>{
-    if(!area.value.trim()) return;
+    if(!area.value.trim()) {
+      showWarning("異常の内容を入力してください。");
+      return;
+    }
     const tx=db.transaction(["flightRecords","editHistories"],"readwrite");
     const store=tx.objectStore("flightRecords"), current=await requestResult(store.get(state.currentFlightId));
     if(!current){tx.abort();return;}
@@ -415,6 +500,7 @@ function renderAbnormal() {
 }
 function renderLandedCorrection() {
   const root=el("div");
+  addGuide(root, "離陸時刻を確認・修正し、「保存」を押してください。");
   const takeoff=el("label",{},"離陸時刻"); const ti=el("input",{type:"datetime-local",value:timeInputValue(state.takeoffAt)}); takeoff.append(ti);
   root.append(takeoff);
   root.append(button("保存","primary quick-secondary-button",async()=>{
@@ -428,6 +514,7 @@ function renderLandedCorrection() {
 }
 function renderCompletion() {
   const root=el("div");
+  addGuide(root, "本日の飛行を終える前に、安全に影響した事項があったか選んでください。");
   root.append(el("div",{class:"quick-question"},"安全に影響した事項はありましたか"));
   root.append(button("いいえ","primary quick-secondary-button",()=>finishSafety(false)));
   root.append(button("はい","subtle quick-secondary-button",()=>renderSafetyDetails()));
@@ -435,9 +522,13 @@ function renderCompletion() {
 }
 function renderSafetyDetails() {
   const root=el("div"), content=el("textarea",{maxlength:"3000"}), response=el("textarea",{maxlength:"3000"});
+  addGuide(root, "安全に影響した事項の内容と対応を入力して保存してください。");
   root.append(el("label",{},"内容"),content,el("label",{},"対応"),response);
   root.append(button("保存して完了","primary quick-secondary-button",()=>{
-    if(!content.value.trim()||!response.value.trim()) return;
+    if(!content.value.trim()||!response.value.trim()) {
+      showWarning("内容と対応の両方を入力してください。");
+      return;
+    }
     finishSafety(true,content.value.trim(),response.value.trim());
   }));
   setScreen(root);
@@ -467,7 +558,9 @@ async function finishSafety(hasIssue,content="",response="") {
   state.phase="idle"; state.currentFlightId=""; state.takeoffAt=""; state.undo=null;
   await saveState(state);
   await refreshQuickSafetyBanner();
-  const root=el("div"); root.append(el("div",{class:"quick-summary"},"保存完了"));
+  const root=el("div");
+  addGuide(root, "記録を保存しました。続けて飛ぶ場合は、画面上の項目を確認してから操作してください。");
+  root.append(el("div",{class:"quick-summary"},"保存完了"));
   root.append(el("div",{class:"quick-summary"},`本日の合計時間　${Math.floor(minutes/60)}時間${minutes%60}分`));
   setScreen(root);
 }
