@@ -92,26 +92,66 @@ function renderEdit() {
   aircraftSelect.add(new Option("", ""));
   aircraft.forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
   aircraftSelect.value = state.aircraftId || "";
-  aircraftSelect.addEventListener("change", async () => { state.aircraftId = aircraftSelect.value; await saveState(state); render(); });
+  aircraftSelect.addEventListener("change", async () => {
+    state.aircraftId = aircraftSelect.value;
+    await saveState(state);
+    if (state.currentFlightId) await updateCurrentRecord({ aircraftId:state.aircraftId }, "訂正／変更");
+    render();
+  });
   aircraftLabel.append(aircraftSelect);
   const pilotLabel = el("label", {}, "操縦者");
   const pilotSelect = el("select");
   pilotSelect.add(new Option("", ""));
   pilots.forEach(p => pilotSelect.add(new Option(p.name, p.id)));
   pilotSelect.value = state.pilotId || "";
-  pilotSelect.addEventListener("change", async () => { state.pilotId = pilotSelect.value; await saveState(state); render(); });
+  pilotSelect.addEventListener("change", async () => {
+    state.pilotId = pilotSelect.value;
+    await saveState(state);
+    const p = selectedPilot();
+    if (state.currentFlightId && p) await updateCurrentRecord({
+      pilotId:p.id,
+      pilotSnapshot:{name:p.name || "",hasLicense:Boolean(p.hasLicense),licenseType:p.licenseType || "",licenseNumber:p.licenseNumber || ""}
+    }, "訂正／変更");
+    render();
+  });
   pilotLabel.append(pilotSelect);
   const locationLabel = el("label", {}, "場所");
   const locationInput = el("input", { type:"text", maxlength:"1000", value:state.location || "" });
-  locationInput.addEventListener("change", async () => { state.location = locationInput.value.trim(); await saveState(state); renderIdentity(); });
+  locationInput.addEventListener("change", async () => {
+    state.location = locationInput.value.trim();
+    await saveState(state);
+    if (state.currentFlightId) await updateCurrentRecord({takeoffLocation:state.location,landingLocation:state.location}, "訂正／変更");
+    renderIdentity();
+  });
   locationLabel.append(locationInput);
   const purposeLabel = el("label", {}, "目的");
   const purposeInput = el("input", { type:"text", maxlength:"1000", value:state.purpose || "" });
-  purposeInput.addEventListener("change", async () => { state.purpose = purposeInput.value.trim(); await saveState(state); renderIdentity(); });
+  purposeInput.addEventListener("change", async () => {
+    state.purpose = purposeInput.value.trim();
+    await saveState(state);
+    if (state.currentFlightId) await updateCurrentRecord({purpose:state.purpose}, "訂正／変更");
+    renderIdentity();
+  });
   purposeLabel.append(purposeInput);
   grid.append(aircraftLabel,pilotLabel,locationLabel,purposeLabel);
   details.append(grid);
   return details;
+}
+async function updateCurrentRecord(changes, reason) {
+  if (!state.currentFlightId) return;
+  const tx = db.transaction(["flightRecords","editHistories"], "readwrite");
+  const store = tx.objectStore("flightRecords");
+  const current = await requestResult(store.get(state.currentFlightId));
+  if (!current || !["飛行中","完了"].includes(current.status)) { tx.abort(); return; }
+  const now = nowISO();
+  const updated = { ...current, ...changes, updatedAt:now, revision:(current.revision || 1) + 1 };
+  store.put(updated);
+  tx.objectStore("editHistories").add({
+    id:uuid(), recordType:"flightRecord", recordId:current.id,
+    previousRevision:current.revision || 1, beforeData:current,
+    editedAt:now, editReason:reason
+  });
+  await txDone(tx);
 }
 function setScreen(node) {
   const target = $("quickScreen");
