@@ -1,10 +1,13 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v60";
+const CACHE_NAME = "DER_STEP2_CACHE_v61";
 
 const FILES_TO_CACHE = [
   "./",
   "./index.html",
   "./pilots.html",
   "./flights.html",
+  "./quick-log.html",
+  "./quick-log.js",
+  "./quick-log.css",
   "./backup.html",
   "./license.html",
   "./styles.css",
