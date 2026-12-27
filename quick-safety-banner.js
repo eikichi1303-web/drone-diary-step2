@@ -40,4 +40,10 @@ export async function refreshQuickSafetyBanner() {
   }
 }
 
-if (mount) refreshQuickSafetyBanner();
+if (mount) {
+  refreshQuickSafetyBanner();
+  window.addEventListener("pageshow", () => refreshQuickSafetyBanner());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshQuickSafetyBanner();
+  });
+}
