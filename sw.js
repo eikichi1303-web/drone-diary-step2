@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v65";
+const CACHE_NAME = "DER_STEP2_CACHE_v66";
 
 const FILES_TO_CACHE = [
   "./",
@@ -91,8 +91,8 @@ self.addEventListener("fetch", event => {
     const cache = await caches.open(CACHE_NAME);
     const url = new URL(event.request.url);
     const sameOrigin = url.origin === self.location.origin;
-    const isHtml = event.request.mode === "navigate" || /\\.html?$/i.test(url.pathname);
-    const isScriptOrStyle = /\\.(?:js|mjs|css)$/i.test(url.pathname);
+    const isHtml = event.request.mode === "navigate" || /\.html?$/i.test(url.pathname);
+    const isScriptOrStyle = /\.(?:js|mjs|css)$/i.test(url.pathname);
     const networkFirst = sameOrigin && (isHtml || isScriptOrStyle);
     if (networkFirst) {
       try {
