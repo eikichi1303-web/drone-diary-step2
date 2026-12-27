@@ -1,4 +1,4 @@
-const CACHE_NAME = "DER_STEP2_CACHE_v63";
+const CACHE_NAME = "DER_STEP2_CACHE_v64";
 
 const FILES_TO_CACHE = [
   "./",
@@ -6,6 +6,9 @@ const FILES_TO_CACHE = [
   "./pilots.html",
   "./flights.html",
   "./quick-log.html",
+  "./quick-log-v2.html",
+  "./quick-log-v2.js",
+  "./quick-log-v2.css",
   "./quick-log.js",
   "./quick-safety-banner.js",
   "./quick-log.css",
@@ -85,40 +88,38 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
-
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-
-    // クエリ付きURL（pdf.html?form=2&inspection=… や index.html?editAircraft=…
-    // など）でも precache 済みの素のURLに当たるよう、クエリを無視して照合する。
+    const url = new URL(event.request.url);
+    const sameOrigin = url.origin === self.location.origin;
+    const isHtml = event.request.mode === "navigate" || /\\.html?$/i.test(url.pathname);
+    const isScriptOrStyle = /\\.(?:js|mjs|css)$/i.test(url.pathname);
+    const networkFirst = sameOrigin && (isHtml || isScriptOrStyle);
+    if (networkFirst) {
+      try {
+        const response = await fetch(event.request, { cache: "no-store" });
+        if (response && response.ok) await cache.put(event.request, response.clone());
+        return response;
+      } catch (error) {
+        const cached = await cache.match(event.request, { ignoreSearch: true });
+        if (cached) return cached;
+        return new Response("オフラインです。保存済みのページを開けませんでした。", {
+          status: 503,
+          headers: { "Content-Type": "text/plain; charset=utf-8" }
+        });
+      }
+    }
     const cached = await cache.match(event.request, { ignoreSearch: true });
-
     if (cached) return cached;
-
     try {
       const response = await fetch(event.request);
-
-      if (
-        response &&
-        response.ok &&
-        new URL(event.request.url).origin === self.location.origin
-      ) {
-        cache.put(event.request, response.clone());
-      }
-
+      if (response && response.ok && sameOrigin) await cache.put(event.request, response.clone());
       return response;
-
     } catch (error) {
-      return new Response(
-        "オフラインです。保存済みのページを開けませんでした。",
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8"
-          }
-        }
-      );
+      return new Response("オフラインです。保存済みのページを開けませんでした。", {
+        status: 503,
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
     }
   })());
 });
-
