@@ -1,0 +1,4 @@
+.quick-safety-banner { background: #fff3bf; border: 2px solid #d9a400; color: #3f3210; border-radius: 10px; padding: 14px; margin: 0 0 16px; }
+.quick-safety-banner strong { display:block; font-size:1.05rem; margin-bottom:8px; }
+.quick-safety-item + .quick-safety-item { border-top:1px solid #d9a400; margin-top:10px; padding-top:10px; }
+.quick-safety-item div { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
