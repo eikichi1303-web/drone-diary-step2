@@ -67,3 +67,64 @@ body.quick-log-page { background: #fff; }
   font-weight: 800;
   line-height: 1.5;
 }
+
+/* 飛行記録画面：連続記録と通常作成の入口を同じ幅・高さで配置 */
+.flight-entry-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+.flight-entry-actions .flight-entry-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1.5px solid var(--gold);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.flight-entry-actions a.flight-entry-button {
+  color: #fff;
+  background: var(--navy);
+}
+.flight-entry-actions button.flight-entry-button {
+  color: #fff;
+  background: var(--navy);
+}
+.quick-edit:not([open]) > :not(summary) {
+  display: none;
+}
+.quick-edit > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+#quickScreen > .quick-guide:first-child {
+  margin-top: 0;
+}
+#quickScreen > .quick-summary {
+  margin: 8px 0;
+}
+#quickScreen > .quick-main-button,
+#quickScreen > .quick-secondary-button {
+  margin-top: 8px;
+}
+@media (min-width: 651px) {
+  .flight-entry-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
