@@ -682,7 +682,7 @@ async function takeoff() {
       route:state.route || "", waypoints:state.waypoints || "",
       prohibitedAirspace:state.prohibitedAirspace || "", flightMethod:state.flightMethod || "",
       takeoffLocation:state.location, landingLocation:state.landingLocation || state.location,
-      takeoffAt:now, landingAt:"", safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:"",
+      takeoffAt:now, landingAt:"",
       flightMinutes:null, manuallyAdjusted:false, aircraftSnapshot:null, pilotSnapshot:null,
       safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:state.specialNotes || "",
       status:"飛行中", revision:1, createdAt:now, updatedAt:now, completedAt:"", cancelledAt:"", cancelReason:"",
