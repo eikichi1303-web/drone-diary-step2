@@ -310,5 +310,47 @@ body.quick-log-page textarea {
 .quick-prep-detail-label { display:block; margin:14px 0; font-weight:700; }
 .quick-prep-detail-label textarea, .quick-prep-detail-label input { display:block; width:100%; box-sizing:border-box; margin-top:7px; min-height:44px; padding:10px 12px; font:inherit; font-size:16px; line-height:1.5; border:1px solid #c7ced8; border-radius:10px; background:#fff; color:#172b49; touch-action:manipulation; }
 .quick-prep-detail-label textarea { min-height:88px; resize:vertical; }
-.quick-prep-check { display:flex; align-items:center; gap:10px; min-height:44px; margin:8px 0; font-weight:600; touch-action:manipulation; }
-.quick-prep-check input { width:22px; height:22px; flex:0 0 auto; }
+/* 該当なしチェック：#quickScreen input の width:100% より優先し、横並びを固定 */
+#quickScreen .quick-prep-check {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 8px 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+#quickScreen .quick-prep-check input[type="checkbox"] {
+  display: block;
+  width: 22px !important;
+  min-width: 22px;
+  max-width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  justify-self: start;
+}
+#quickScreen .quick-prep-check span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.5;
+}
+#quickScreen, #quickScreen * { min-width: 0; }
+#quickScreen .quick-prep-detail-label,
+#quickScreen .quick-prep-detail-label textarea,
+#quickScreen .quick-prep-detail-label input:not([type="checkbox"]) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
