@@ -1,8 +1,14 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
+
 const mount = document.getElementById("quickSafetyBanner");
-if (mount) {
+
+export async function refreshQuickSafetyBanner() {
+  if (!mount) return;
+  mount.replaceChildren();
+  mount.hidden = true;
+  let db;
   try {
-    const db = await openStep2Database();
+    db = await openStep2Database();
     const tx = db.transaction(["appSettings"], "readonly");
     const rows = await requestResult(tx.objectStore("appSettings").getAll());
     await transactionDone(tx);
@@ -27,8 +33,11 @@ if (mount) {
       }
       mount.hidden = false;
     }
-    db.close();
   } catch {
     // 既存の記録画面の表示・操作は止めない。
+  } finally {
+    if (db) db.close();
   }
 }
+
+if (mount) refreshQuickSafetyBanner();
