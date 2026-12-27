@@ -1,4 +1,6 @@
 import { openStep2Database, requestResult, transactionDone } from "./db.js";
+import { getLicenseState, initLicense } from "./license.js";
+import { refreshQuickSafetyBanner } from "./quick-safety-banner.js";
 import { calculateAircraftTotalFlightMinutes, computeSavedTotals, getMaximumAllowedFlightMinutes } from "./flightTime.js";
 
 const $ = id => document.getElementById(id);
@@ -18,6 +20,8 @@ let db;
 let state = null;
 let aircraft = [];
 let pilots = [];
+let paidLicense = false;
+let firstAircraftId = "";
 let actionBusy = false;
 let timerId = null;
 
@@ -44,6 +48,17 @@ async function saveState(next) {
   tx.objectStore("appSettings").put({ id:"quickLogState", value: next });
   await txDone(tx);
 }
+function compareAircraftByCreatedAt(a, b) {
+  const aMs = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+  const bMs = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+  const aValid = Number.isFinite(aMs), bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return aMs - bMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  return String(a.id || "").localeCompare(String(b.id || ""));
+}
+function canUseSelectedAircraft() {
+  return Boolean(state?.aircraftId) && (paidLicense || state.aircraftId === firstAircraftId);
+}
 async function getMasters() {
   const tx = db.transaction(["aircraft","pilots"], "readonly");
   const [a,p] = await Promise.all([
@@ -51,6 +66,13 @@ async function getMasters() {
     requestResult(tx.objectStore("pilots").getAll())
   ]);
   await txDone(tx);
+  try {
+    await initLicense();
+    paidLicense = getLicenseState().status === "paid";
+  } catch {
+    paidLicense = false;
+  }
+  firstAircraftId = [...a].sort(compareAircraftByCreatedAt)[0]?.id || "";
   aircraft = a.filter(x => x.status === "使用中");
   pilots = p.filter(x => x.status === "使用中");
 }
@@ -90,7 +112,7 @@ function renderEdit() {
   const aircraftLabel = el("label", {}, "機体");
   const aircraftSelect = el("select");
   aircraftSelect.add(new Option("", ""));
-  aircraft.forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
+  aircraft.filter(a => paidLicense || a.id === firstAircraftId).forEach(a => aircraftSelect.add(new Option(a.name, a.id)));
   aircraftSelect.value = state.aircraftId || "";
   aircraftSelect.addEventListener("change", async () => {
     state.aircraftId = aircraftSelect.value;
@@ -163,7 +185,8 @@ function renderIdle() {
   const root = el("div");
   root.append(button("前回と同じ", "quick-secondary-button", async () => {
     const last = state.lastPreset || {};
-    state.aircraftId = last.aircraftId || state.aircraftId || "";
+    const lastAircraftId = last.aircraftId && aircraft.some(a => a.id === last.aircraftId) && (paidLicense || last.aircraftId === firstAircraftId) ? last.aircraftId : "";
+    state.aircraftId = lastAircraftId || (paidLicense ? state.aircraftId : firstAircraftId) || state.aircraftId || "";
     state.pilotId = last.pilotId || state.pilotId || "";
     state.location = last.location || state.location || "";
     state.purpose = last.purpose || state.purpose || "";
@@ -176,6 +199,7 @@ function renderIdle() {
   setScreen(root);
 }
 function beginInspection() {
+  if (!canUseSelectedAircraft()) return;
   state.phase = "preflight";
   state.inspectionStep = 0;
   state.inspectionResults = {};
@@ -264,7 +288,7 @@ async function saveInspection() {
 }
 async function requestTakeoff() {
   if (actionBusy) return;
-  if (!state.aircraftId || !state.pilotId || !state.location || !state.purpose) return;
+  if (!state.aircraftId || !state.pilotId || !state.location || !state.purpose || !canUseSelectedAircraft()) return;
   await takeoff();
 }
 async function takeoff() {
@@ -332,7 +356,7 @@ async function correctFlight(changes, reason="訂正／変更") {
   if(!current || current.status!=="飛行中"){tx.abort();return;}
   const updated={...current,...changes,updatedAt:nowISO(),revision:(current.revision||1)+1};
   store.put(updated);
-  tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:reason});
+  tx.objectStore("editHistories").add({id:uuid(),recordType:"flightRecord",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:reason});
   await txDone(tx);
   state.takeoffAt=updated.takeoffAt; await saveState(state); render();
 }
@@ -397,7 +421,7 @@ function renderLandedCorrection() {
     const tx=db.transaction(["flightRecords","editHistories"],"readwrite"), store=tx.objectStore("flightRecords");
     const current=await requestResult(store.get(state.currentFlightId)); if(!current){tx.abort();return;}
     const newAt=new Date(ti.value).toISOString(), updated={...current,takeoffAt:newAt,flightMinutes:getMaximumAllowedFlightMinutes(newAt,current.landingAt),updatedAt:nowISO(),revision:(current.revision||1)+1};
-    store.put(updated); tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:"訂正／変更"});
+    store.put(updated); tx.objectStore("editHistories").add({id:uuid(),recordType:"flightRecord",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:updated,editedAt:nowISO(),editReason:"訂正／変更"});
     await txDone(tx); state.takeoffAt=newAt; await saveState(state); render();
   }));
   setScreen(root);
@@ -424,12 +448,25 @@ async function finishSafety(hasIssue,content="",response="") {
   const records=await requestResult(store.getAll());
   const today=tokyoDate();
   const ids=records.filter(r=>r.quickLog && tokyoDate(r.takeoffAt)===today && r.status==="完了").map(r=>r.id);
-  const safety={id:"quickLogSafety:"+today,date:today,hasIssue,content,response,flightRecordIds:ids,completedAt:nowISO()};
-  tx.objectStore("appSettings").put(safety);
+  const safetyId = "quickLogSafety:" + today;
+  const safetyStore = tx.objectStore("appSettings");
+  const existingSafety = await requestResult(safetyStore.get(safetyId));
+  const appendText = (previous, next) => [previous, next].filter(value => typeof value === "string" && value.trim()).join("\n");
+  const safety={
+    id:safetyId,
+    date:today,
+    hasIssue:Boolean(existingSafety?.hasIssue || hasIssue),
+    content:hasIssue ? appendText(existingSafety?.content || "", content) : (existingSafety?.content || ""),
+    response:hasIssue ? appendText(existingSafety?.response || "", response) : (existingSafety?.response || ""),
+    flightRecordIds:[...new Set([...(existingSafety?.flightRecordIds || []), ...ids])],
+    completedAt:nowISO()
+  };
+  safetyStore.put(safety);
   await txDone(tx);
   const minutes=records.filter(r=>r.quickLog && tokyoDate(r.takeoffAt)===today && r.status==="完了").reduce((sum,r)=>sum+(Number(r.flightMinutes)||0),0);
   state.phase="idle"; state.currentFlightId=""; state.takeoffAt=""; state.undo=null;
   await saveState(state);
+  await refreshQuickSafetyBanner();
   const root=el("div"); root.append(el("div",{class:"quick-summary"},"保存完了"));
   root.append(el("div",{class:"quick-summary"},`本日の合計時間　${Math.floor(minutes/60)}時間${minutes%60}分`));
   setScreen(root);
@@ -478,8 +515,12 @@ function render() {
 async function initialize() {
   db=await openStep2Database();
   await getMasters();
-  state=await getSetting() || {phase:"idle",aircraftId:aircraft[0]?.id||"",pilotId:pilots[0]?.id||"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
+  state=await getSetting() || {phase:"idle",aircraftId:aircraft.find(a => paidLicense || a.id === firstAircraftId)?.id||"",pilotId:pilots[0]?.id||"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
   if(!state.phase) state.phase="idle";
+  if (!state.currentFlightId && !paidLicense && state.aircraftId !== firstAircraftId) {
+    state.aircraftId = aircraft.some(a => a.id === firstAircraftId) ? firstAircraftId : "";
+    await saveState(state);
+  }
   if(state.currentFlightId){
     const tx=db.transaction(["flightRecords"],"readonly");
     const current=await requestResult(tx.objectStore("flightRecords").get(state.currentFlightId));
