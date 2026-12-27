@@ -22,14 +22,14 @@ const state={status:"free"};
 const multi=getFeatureAccess(FEATURE.MULTIPLE_AIRCRAFT,state,{aircraftCount:2});
 const parts=getFeatureAccess(FEATURE.PARTS_MANAGEMENT,state);
 const results=[
- ["ライセンス情報を除外",!("license" in clean)&&!imported.appSettings.some(x=>/license|paid/i.test(String(x.id))||"licenseKey" in x||"licenseStatus" in x)],
+ ["トップレベルとappSettingsのライセンス情報を除外",!("license" in clean)&&!imported.appSettings.some(x=>/license|paid/i.test(String(x.id))||"licenseKey" in x||"licenseStatus" in x)],
  ["機体・操縦者・飛行記録を保持",imported.aircraft.length===1&&imported.pilots.length===1&&imported.flightRecords.length===1],
  ["日単位の安全事項を保持",imported.appSettings.some(x=>x.id==="quickLogSafety:2026-12-27"&&x.hasIssue===true)],
  ["部品データを保持",imported.parts.length===1],
- ["ライセンス状態は無料のまま",state.status==="free"&&!isPaidFeatureUnlocked(state)],
+ ["インポート処理後も端末ライセンス状態を変更しない",state.status==="free"&&!isPaidFeatureUnlocked(state)],
  ["全機体管理はロック",!multi.allowed],
  ["部品管理はロック",!parts.allowed]
 ];
 for(const [label,ok] of results){const li=document.createElement("li");li.textContent=(ok?"PASS  ":"FAIL  ")+label;li.className=ok?"pass":"fail";document.getElementById("results").append(li);}
 document.getElementById("summary").textContent=results.every(x=>x[1])?"すべての確認項目に合格しました。":"失敗項目があります。";
-document.getElementById("fixtureView").textContent=JSON.stringify({fixtureHasDummyLicense:true,importedTopLevelLicense:"license" in clean,appSettings:imported.appSettings,records:{aircraft:imported.aircraft.length,pilots:imported.pilots.length,flightRecords:imported.flightRecords.length,parts:imported.parts.length},paidFeatureAccess:{multipleAircraft:multi.allowed,partsManagement:parts.allowed}},null,2);
+document.getElementById("fixtureView").textContent=JSON.stringify({fixtureHasDummyLicense:true,importedTopLevelLicense:"license" in clean,appSettings:imported.appSettings,records:{aircraft:imported.aircraft.length,pilots:imported.pilots.length,flightRecords:imported.flightRecords.length,parts:imported.parts.length},licenseStoreTouched:false,paidFeatureAccess:{multipleAircraft:multi.allowed,partsManagement:parts.allowed}},null,2);

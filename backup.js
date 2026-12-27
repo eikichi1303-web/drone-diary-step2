@@ -343,6 +343,8 @@ function validateAndParseBackup(rawText, existingIdsByStore) {
     if (part.aircraftId && !aircraftAvailable(part.aircraftId)) return null;
   }
 
+  // v2/v3/v4に含まれるライセンス関連appSettingsは、検証後・保存前に除外する。
+  normalizedData.appSettings = sanitizeAppSettingsRecords(normalizedData.appSettings);
   return normalizedData;
 }
 
