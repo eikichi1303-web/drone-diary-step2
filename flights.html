@@ -42,9 +42,12 @@
 
     <section class="panel">
       <div id="quickSafetyBanner" class="quick-safety-banner" hidden></div>
-      <div class="section-heading">
+      <div id="flightEntryHeading" class="section-heading flight-entry-heading">
         <h1>飛行記録</h1>
-        <div class="actions flight-entry-actions"><a class="primary flight-entry-button" href="./quick-log.html">押すだけ連続記録</a><button type="button" id="newFlightButton" class="primary flight-entry-button">＋ 飛行記録を作成</button></div>
+        <div class="flight-entry-actions">
+          <a class="primary flight-entry-button" href="./quick-log.html">フライト開始</a>
+          <button type="button" id="newFlightButton" class="primary flight-entry-button">＋ 飛行記録を作成</button>
+        </div>
       </div>
 
       <p id="dbStatus" class="muted" role="status">データベースを確認しています…</p>
