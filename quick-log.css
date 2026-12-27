@@ -25,3 +25,19 @@
 .quick-detail label { display: block; margin: 10px 0; }
 .quick-detail textarea { min-height: 88px; }
 @media (max-width: 650px) { .quick-choice { grid-template-columns: 1fr 1fr; } .quick-identity { padding: 13px; } }
+
+.quick-safety-banner {
+  display: block;
+  background: #fff3c4;
+  border: 2px solid #d6a900;
+  border-left-width: 8px;
+  border-radius: 8px;
+  color: #3d3210;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+}
+.quick-safety-banner[hidden] { display: none; }
+.quick-safety-banner > strong { display:block; font-size:1.05rem; margin-bottom:8px; }
+.quick-safety-item { border-top:1px solid #d6a900; padding:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.quick-safety-item:first-of-type { border-top:0; }
+.quick-safety-item > div:first-child { font-weight:800; margin-bottom:4px; }
