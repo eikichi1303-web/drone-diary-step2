@@ -1,0 +1,27 @@
+.quick-log { max-width: 760px; }
+.quick-identity { background: #f4f6f9; border: 2px solid #172B49; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+.quick-aircraft { font-size: clamp(1.7rem, 7vw, 2.7rem); line-height: 1.15; font-weight: 900; color: #172B49; overflow-wrap: anywhere; }
+.quick-location-purpose { margin-top: 8px; font-size: 1.05rem; font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quick-pilot { margin-top: 6px; color: #4b5666; font-size: .95rem; }
+.quick-main-button { display: block; width: 100%; min-height: 88px; margin: 14px 0; font-size: clamp(1.5rem, 6vw, 2rem); font-weight: 900; }
+.quick-secondary-button { width: 100%; min-height: 58px; margin: 8px 0; font-size: 1.1rem; }
+.quick-small-button { min-height: 42px; font-size: .9rem; }
+.quick-edit { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.quick-edit summary { cursor: pointer; font-size: .9rem; color: var(--muted); }
+.quick-edit .form-grid { margin-top: 12px; }
+.quick-progress { font-size: 1.2rem; font-weight: 800; text-align: center; margin: 14px 0; }
+.quick-question { font-size: 1.6rem; font-weight: 900; text-align: center; margin: 20px 0; }
+.quick-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quick-choice button { min-height: 62px; font-size: 1.05rem; font-weight: 800; }
+.quick-choice button.selected { outline: 3px solid var(--gold); }
+.quick-elapsed { font-size: clamp(2.6rem, 13vw, 4.4rem); text-align: center; font-weight: 900; font-variant-numeric: tabular-nums; margin: 18px 0; }
+.quick-time-meta { text-align: center; font-size: 1rem; line-height: 1.8; }
+.quick-undo { width: 100%; margin-top: 12px; }
+.quick-link-button { background: transparent; border: 0; color: var(--muted); text-decoration: underline; padding: 8px; min-height: 36px; }
+.quick-form-actions { display: grid; gap: 10px; margin-top: 16px; }
+.quick-summary { font-size: 1.25rem; font-weight: 800; text-align: center; padding: 20px 8px; }
+.quick-edit input, .quick-edit select, .quick-edit textarea, #quickScreen input, #quickScreen textarea { width: 100%; box-sizing: border-box; }
+.quick-detail { margin: 14px 0; }
+.quick-detail label { display: block; margin: 10px 0; }
+.quick-detail textarea { min-height: 88px; }
+@media (max-width: 650px) { .quick-choice { grid-template-columns: 1fr 1fr; } .quick-identity { padding: 13px; } }
