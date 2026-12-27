@@ -269,7 +269,7 @@ async function updateCurrentRecord(changes, reason) {
 function setScreen(node) {
   const target = $("quickScreen");
   target.replaceChildren(node);
-  target.append(renderEdit());
+  if (state.phase !== "setup") target.append(renderEdit());
   renderIdentity();
 }
 function renderIdle() {
@@ -357,7 +357,8 @@ function renderSetupPurpose() {
   addGuide(root, "飛行の目的を選んでください。該当するものがなければ入力できます。");
   root.append(el("div", { class:"quick-progress" }, "4 / 5　目的は？"));
   const choices = el("div", { class:"quick-choice quick-choice-list" });
-  ["空撮","点検","訓練","測量"].forEach(value => choices.append(button(value, value === state.purpose ? "subtle selected" : "subtle", async () => {
+  const purposeOptions = [...new Set(["空撮","点検","訓練","測量", ...(state.lastPreset?.purpose ? [state.lastPreset.purpose] : [])])];
+  purposeOptions.forEach(value => choices.append(button(value, value === state.purpose ? "subtle selected" : "subtle", async () => {
     state.purpose = value; await setupStep("inspection");
   })));
   root.append(choices);
@@ -432,6 +433,7 @@ function renderInspection() {
   const i = state.inspectionStep;
   root.append(el("div", { class:"quick-progress" }, `飛行前点検 ${i+1} / 9`));
   root.append(el("div", { class:"quick-question" }, INSPECTION_ITEMS[i].name));
+  root.append(el("p", { class:"quick-inspection-focus" }, INSPECTION_ITEMS[i].focus));
   const choices = el("div", { class:"quick-choice" });
   RESULTS.forEach(result => choices.append(button(result, "subtle", () => {
     state.inspectionResults[INSPECTION_ITEMS[i].key] = result;
