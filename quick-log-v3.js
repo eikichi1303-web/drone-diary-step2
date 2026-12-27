@@ -94,11 +94,9 @@ function firstMissingSetupStep() {
   return "ready";
 }
 function nextSetupStepAfter(step) {
-  if (PAGE_MODE === "prep") {
-    const order = ["pilot","aircraft","location","purpose","inspection","ready"];
-    return order[Math.min(order.indexOf(step) + 1, order.length - 1)] || "ready";
-  }
-  const order = ["pilot","aircraft","location","purpose","inspection","ready"];
+  const order = PAGE_MODE === "prep"
+    ? ["pilot","aircraft","location","purpose","inspection","details","ready"]
+    : ["pilot","aircraft","location","purpose","inspection","ready"];
   const start = Math.max(0, order.indexOf(step));
   for (let i = start; i < order.length; i++) {
     const candidate = order[i];
@@ -107,6 +105,7 @@ function nextSetupStepAfter(step) {
     if (candidate === "location" && !String(state.location || "").trim()) return candidate;
     if (candidate === "purpose" && !String(state.purpose || "").trim()) return candidate;
     if (candidate === "inspection" && !hasInspectionForToday() && !inspectionSkippedToday()) return candidate;
+    if (candidate === "details" && PAGE_MODE === "prep") return candidate;
   }
   return "ready";
 }
@@ -341,6 +340,7 @@ function renderSetup() {
   if (step === "location") return renderSetupLocation();
   if (step === "purpose") return renderSetupPurpose();
   if (step === "inspection") return state.inspectionStarted ? renderInspection() : renderInspectionStart();
+  if (step === "details" && PAGE_MODE === "prep") return renderPrepDetails();
   return renderReady();
 }
 function addBackButton(root, step, label = "戻る") {
@@ -390,7 +390,10 @@ async function renderSetupLocation() {
   const recent = await readRecentValues("takeoffLocation");
   const values = [...new Set([state.lastPreset?.location, ...recent].filter(Boolean))].slice(0,5);
   values.forEach(value => choices.append(button(value, value === state.location ? "subtle selected" : "subtle", async () => {
-    state.location = value; await advanceSetup("purpose");
+    state.location = value;
+    if (!state.landingLocation || state.landingLocation === state.previousLocationForLanding) state.landingLocation = value;
+    state.previousLocationForLanding = value;
+    await advanceSetup("purpose");
   })));
   root.append(choices);
   const manual = el("div", { class:"quick-inline-entry", hidden:values.length > 0 });
@@ -398,7 +401,10 @@ async function renderSetupLocation() {
   input.value = state.location || "";
   manual.append(input, button("この場所で次へ", "primary quick-secondary-button", async () => {
     if (!input.value.trim()) { showWarning("場所を入力してください。"); return; }
-    state.location = input.value.trim(); await advanceSetup("purpose");
+    state.location = input.value.trim();
+    if (!state.landingLocation || state.landingLocation === state.previousLocationForLanding) state.landingLocation = state.location;
+    state.previousLocationForLanding = state.location;
+    await advanceSetup("purpose");
   }));
   if (values.length) root.append(button("その他・手動で入れる", "quick-link-button", () => { manual.hidden = false; input.focus(); }));
   root.append(manual);
@@ -427,6 +433,53 @@ function renderSetupPurpose() {
   addBackButton(root, "location");
   setScreen(root);
 }
+function renderPrepDetails() {
+  const root = el("div");
+  addGuide(root, "飛行記録に残す詳細を入力してください。経路・経由地・空域・飛行方法は手動入力できます。離着陸時刻と飛行時間はフライト操作から自動記録します。");
+  root.append(el("div", { class:"quick-progress" }, "準備の詳細入力"));
+  const fields = [
+    ["route", "飛行経路", "飛行する経路を入力"],
+    ["waypoints", "経由地", "経由する場所を入力"],
+    ["prohibitedAirspace", "飛行禁止空域", "該当する飛行禁止空域を入力"],
+    ["flightMethod", "飛行の方法", "飛行方法・安全確保の方法を入力"],
+    ["specialNotes", "特記事項", "その他、記録に残す事項を入力"]
+  ];
+  const controls = {};
+  fields.forEach(([key, labelText, placeholder]) => {
+    const label = el("label", { class:"quick-prep-detail-label" }, labelText);
+    const area = el("textarea", { rows:"3", maxlength:"3000", placeholder });
+    area.value = key === "prohibitedAirspace" && state[key] === "該当なし" ? "" : (state[key] || "");
+    controls[key] = area;
+    label.append(area);
+    root.append(label);
+  });
+  const prohibitedNoneLabel = el("label", { class:"quick-prep-check" });
+  const prohibitedNone = el("input", { type:"checkbox" });
+  prohibitedNone.checked = state.prohibitedAirspace === "該当なし";
+  prohibitedNoneLabel.append(prohibitedNone, el("span", {}, "飛行禁止空域は該当なし"));
+  root.append(prohibitedNoneLabel);
+  const methodNoneLabel = el("label", { class:"quick-prep-check" });
+  const methodNone = el("input", { type:"checkbox" });
+  methodNone.checked = state.flightMethod === "該当なし";
+  methodNoneLabel.append(methodNone, el("span", {}, "飛行の方法は該当なし"));
+  root.append(methodNoneLabel);
+  const landingLabel = el("label", { class:"quick-prep-detail-label" }, "着陸場所");
+  const landingInput = el("input", { type:"text", maxlength:"1000", placeholder:"着陸場所（離陸場所と異なる場合）" });
+  landingInput.value = state.landingLocation || state.location || "";
+  landingLabel.append(landingInput);
+  root.append(landingLabel);
+  root.append(el("p", { class:"quick-muted-note" }, "離陸場所は「場所は？」で入力した場所を使います。離陸日時・着陸日時・飛行時間はフライト画面で自動記録します。安全に影響した事項は飛行終了時に確認します。"));
+  root.append(button("詳細を保存して確認へ", "primary quick-main-button", async () => {
+    fields.forEach(([key]) => { state[key] = controls[key].value.trim(); });
+    if (prohibitedNone.checked) state.prohibitedAirspace = "該当なし";
+    if (methodNone.checked) state.flightMethod = "該当なし";
+    state.landingLocation = landingInput.value.trim() || state.location || "";
+    state.detailPreparedAt = nowISO();
+    await setupStep("ready");
+  }));
+  addBackButton(root, "inspection", "点検へ戻る");
+  setScreen(root);
+}
 function renderReady() {
   const root = el("div");
   addGuide(root, PAGE_MODE === "prep" ? "入力内容を確認してください。次は「フライトへ」を押します。" : "内容を確認してください。問題がなければ、一番下の「離陸」を押します。");
@@ -446,6 +499,9 @@ function renderReady() {
   });
   root.append(summary);
   if (PAGE_MODE === "prep") {
+    const detailNote = [state.route && "経路", state.waypoints && "経由地", state.prohibitedAirspace && "飛行禁止空域", state.flightMethod && "飛行方法", state.specialNotes && "特記事項"].filter(Boolean);
+    if (detailNote.length) root.append(el("p", { class:"quick-muted-note" }, "詳細入力済み：" + detailNote.join("・")));
+    root.append(button("詳細を見直す", "quick-link-button", () => setupStep("details")));
     root.append(button("フライトへ", "primary quick-main-button", () => {
       window.location.href = "./quick-flight-v3.html?mode=flight&rev=20261227-3";
     }));
@@ -483,7 +539,7 @@ function renderInspectionStart() {
     state.inspectionSkipped = true;
     state.inspectionSkippedDate = tokyoDate();
     state.inspectionStarted = false;
-    await setupStep("ready");
+    await setupStep(PAGE_MODE === "prep" ? "details" : "ready");
   }));
   addBackButton(root, "purpose");
   setScreen(root);
@@ -518,7 +574,7 @@ function renderInspection() {
     state.inspectionSkipped = true;
     state.inspectionSkippedDate = tokyoDate();
     state.inspectionStarted = false;
-    await setupStep("ready");
+    await setupStep(PAGE_MODE === "prep" ? "details" : "ready");
   }));
   setScreen(root);
 }
@@ -584,7 +640,7 @@ async function saveInspection() {
   state.inspectionId = inspection.id;
   state.inspectionAt = now;
   state.phase = "setup";
-  state.setupStep = "ready";
+  state.setupStep = PAGE_MODE === "prep" ? "details" : "ready";
   state.inspectionSkipped = false;
     state.inspectionSkippedDate = "";
   state.inspectionStarted = false;
@@ -622,10 +678,13 @@ async function takeoff() {
     }
     const now = nowISO(), id = uuid();
     const record = {
-      id, aircraftId:a.id, pilotId:p.id, purpose:state.purpose, route:"", waypoints:"",
-      prohibitedAirspace:"", flightMethod:"", takeoffLocation:state.location, landingLocation:state.location,
+      id, aircraftId:a.id, pilotId:p.id, purpose:state.purpose,
+      route:state.route || "", waypoints:state.waypoints || "",
+      prohibitedAirspace:state.prohibitedAirspace || "", flightMethod:state.flightMethod || "",
+      takeoffLocation:state.location, landingLocation:state.landingLocation || state.location,
       takeoffAt:now, landingAt:"", safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:"",
       flightMinutes:null, manuallyAdjusted:false, aircraftSnapshot:null, pilotSnapshot:null,
+      safetyIssue:"", safetyDetails:"", aircraftCondition:"", specialNotes:state.specialNotes || "",
       status:"飛行中", revision:1, createdAt:now, updatedAt:now, completedAt:"", cancelledAt:"", cancelReason:"",
       quickLog:true, preflightInspectionId:state.inspectionId || ""
     };
@@ -702,7 +761,7 @@ async function land() {
     if(!current || current.status!=="飛行中"){tx.abort();return;}
     const minutes=getMaximumAllowedFlightMinutes(current.takeoffAt,now);
     if(minutes===null){tx.abort();return;}
-    const updated={...current,landingAt:now,landingLocation:current.takeoffLocation,flightMinutes:minutes,status:"完了",completedAt:now,updatedAt:now,revision:(current.revision||1)+1};
+    const updated={...current,landingAt:now,landingLocation:current.landingLocation || current.takeoffLocation,flightMinutes:minutes,status:"完了",completedAt:now,updatedAt:now,revision:(current.revision||1)+1};
     store.put(updated);
     const ar=await requestResult(tx.objectStore("aircraft").get(current.aircraftId));
     if(ar){
