@@ -128,3 +128,66 @@ body.quick-log-page { background: #fff; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 初回フライトの段階式入力 */
+.quick-choice-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.quick-choice-list button {
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+  padding: 12px 16px;
+}
+.quick-inline-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.quick-inline-entry input {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+}
+.quick-muted-note {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: .9rem;
+}
+.quick-ready-summary {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 8px 14px;
+  margin: 12px 0 18px;
+}
+.quick-ready-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 1rem;
+}
+.quick-ready-row:last-child { border-bottom: 0; }
+.quick-ready-row span { color: var(--muted); flex: 0 0 4.5em; }
+.quick-ready-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: #172B49;
+}
+.quick-takeoff-button {
+  min-height: 104px;
+  font-size: clamp(2rem, 9vw, 2.8rem);
+  letter-spacing: .04em;
+}
+@media (max-width: 420px) {
+  .quick-ready-summary { padding: 6px 11px; }
+  .quick-ready-row { font-size: .96rem; gap: 8px; }
+  .quick-ready-row span { flex-basis: 4em; }
+}
