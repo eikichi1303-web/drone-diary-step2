@@ -5,6 +5,7 @@ const FILES_TO_CACHE = [
   "./index.html",
   "./pilots.html",
   "./flights.html",
+  "./flights-v2.html",
   "./quick-log.html",
   "./quick-log-v2.html",
   "./quick-log-v2.js",
