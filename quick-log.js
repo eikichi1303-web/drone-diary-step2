@@ -78,6 +78,66 @@ async function getMasters() {
 }
 function selectedAircraft() { return aircraft.find(x => x.id === state.aircraftId); }
 function selectedPilot() { return pilots.find(x => x.id === state.pilotId); }
+async function setupStep(step) {
+  state.phase = "setup";
+  state.setupStep = step;
+  await saveState(state);
+  render();
+}
+async function readRecentValues(field) {
+  const tx = db.transaction(["flightRecords"], "readonly");
+  const records = await requestResult(tx.objectStore("flightRecords").getAll());
+  await txDone(tx);
+  const values = [];
+  for (const record of records.sort((a,b) => String(b.takeoffAt || "").localeCompare(String(a.takeoffAt || "")))) {
+    const value = String(record[field] || "").trim();
+    if (value && !values.includes(value)) values.push(value);
+    if (values.length >= 5) break;
+  }
+  return values;
+}
+async function createQuickPilot(name) {
+  const clean = String(name || "").trim();
+  if (!clean) { showWarning("操縦者の名前を入力してください。"); return false; }
+  const now = nowISO(), record = {
+    id:uuid(), name:clean, hasLicense:false, licenseType:"", licenseNumber:"",
+    status:"使用中", notes:"", revision:1, createdAt:now, updatedAt:now
+  };
+  const tx = db.transaction(["pilots"], "readwrite");
+  tx.objectStore("pilots").add(record);
+  await txDone(tx);
+  await getMasters();
+  state.pilotId = record.id;
+  await setupStep("aircraft");
+  return true;
+}
+async function createQuickAircraft(name) {
+  const clean = String(name || "").trim();
+  if (!clean) { showWarning("機体の名前を入力してください。"); return false; }
+  const tx = db.transaction(["aircraft"], "readwrite");
+  const store = tx.objectStore("aircraft");
+  const count = await requestResult(store.count());
+  if (!paidLicense && count >= 1) {
+    tx.abort();
+    try { await txDone(tx); } catch (_) {}
+    showWarning("2機目以降の機体登録には有料ライセンスが必要です。");
+    return false;
+  }
+  const now = nowISO(), record = {
+    id:uuid(), name:clean, registrationMark:"", aircraftType:"", model:"",
+    typeCertificationNumber:"", hasAircraftCertification:false,
+    aircraftCertificationClass:"", aircraftCertificationNumber:"",
+    manufacturer:"", serialNumber:"", remoteIdType:"",
+    initialTotalFlightMinutes:0, inspectionIntervalHours:0, notes:"",
+    status:"使用中", revision:1, createdAt:now, updatedAt:now
+  };
+  store.add(record);
+  await txDone(tx);
+  await getMasters();
+  state.aircraftId = record.id;
+  await setupStep("location");
+  return true;
+}
 function setStatus(value) {
   const status = $("quickStatus");
   status.textContent = value || "";
@@ -213,36 +273,124 @@ function setScreen(node) {
 }
 function renderIdle() {
   const root = el("div");
-  addGuide(root, "機体・操縦者・場所・目的を確認し、必要なら飛行前点検をしてから「離陸」を押してください。");
-  root.append(button("前回と同じ", "quick-secondary-button", async () => {
-    const last = state.lastPreset || {};
-    const lastAircraftId = last.aircraftId && aircraft.some(a => a.id === last.aircraftId) && (paidLicense || last.aircraftId === firstAircraftId) ? last.aircraftId : "";
-    state.aircraftId = lastAircraftId || (paidLicense ? state.aircraftId : firstAircraftId) || state.aircraftId || "";
-    state.pilotId = last.pilotId || state.pilotId || "";
-    state.location = last.location || state.location || "";
-    state.purpose = last.purpose || state.purpose || "";
-    await saveState(state); render();
+  addGuide(root, "「フライト開始」を押すと、操縦者・機体・場所・目的・点検の順に確認します。");
+  root.append(button("フライト開始", "primary quick-main-button", () => setupStep("pilot")));
+  setScreen(root);
+}
+function renderSetup() {
+  const step = state.setupStep || "pilot";
+  if (step === "pilot") return renderSetupPilot();
+  if (step === "aircraft") return renderSetupAircraft();
+  if (step === "location") return renderSetupLocation();
+  if (step === "purpose") return renderSetupPurpose();
+  if (step === "inspection") return renderInspection();
+  return renderReady();
+}
+function addBackButton(root, step, label = "戻る") {
+  root.append(button(label, "quick-link-button", () => setupStep(step)));
+}
+function renderSetupPilot() {
+  const root = el("div");
+  addGuide(root, "操縦する人を選んでください。登録がない場合は、この画面で名前を入力できます。");
+  root.append(el("div", { class:"quick-progress" }, "1 / 5　操縦者は？"));
+  const choices = el("div", { class:"quick-choice quick-choice-list" });
+  pilots.forEach(p => choices.append(button(p.name, p.id === state.pilotId ? "subtle selected" : "subtle", async () => {
+    state.pilotId = p.id; await setupStep("aircraft");
+  })));
+  root.append(choices);
+  const manual = el("div", { class:"quick-inline-entry" });
+  const input = el("input", { type:"text", maxlength:"100", placeholder:"操縦者の名前" });
+  manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickPilot(input.value)));
+  root.append(manual);
+  addBackButton(root, "pilot", "最初に戻る");
+  setScreen(root);
+}
+function renderSetupAircraft() {
+  const root = el("div");
+  addGuide(root, "使用する機体を選んでください。登録がない場合は、機体名だけで仮登録できます。詳細は後から補えます。");
+  root.append(el("div", { class:"quick-progress" }, "2 / 5　機体は？"));
+  const choices = el("div", { class:"quick-choice quick-choice-list" });
+  aircraft.filter(a => paidLicense || a.id === firstAircraftId).forEach(a => choices.append(button(a.name, a.id === state.aircraftId ? "subtle selected" : "subtle", async () => {
+    state.aircraftId = a.id; await setupStep("location");
+  })));
+  root.append(choices);
+  const manual = el("div", { class:"quick-inline-entry" });
+  const input = el("input", { type:"text", maxlength:"100", placeholder:"機体の名前" });
+  manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickAircraft(input.value)));
+  root.append(manual);
+  if (aircraft.length && !paidLicense && aircraft.length >= 1) {
+    root.append(el("p", { class:"quick-muted-note" }, "2機目以降の登録には有料ライセンスが必要です。"));
+  }
+  addBackButton(root, "pilot");
+  setScreen(root);
+}
+async function renderSetupLocation() {
+  const root = el("div");
+  addGuide(root, "飛行する場所を選んでください。前回の場所がない場合は入力できます。");
+  root.append(el("div", { class:"quick-progress" }, "3 / 5　場所は？"));
+  const choices = el("div", { class:"quick-choice quick-choice-list" });
+  const recent = await readRecentValues("takeoffLocation");
+  const values = [...new Set([state.lastPreset?.location, ...recent].filter(Boolean))].slice(0,5);
+  values.forEach(value => choices.append(button(value, value === state.location ? "subtle selected" : "subtle", async () => {
+    state.location = value; await setupStep("purpose");
+  })));
+  root.append(choices);
+  const manual = el("div", { class:"quick-inline-entry" });
+  const input = el("input", { type:"text", maxlength:"1000", placeholder:"場所を入力" });
+  input.value = state.location || "";
+  manual.append(input, button("この場所で次へ", "primary quick-secondary-button", async () => {
+    if (!input.value.trim()) { showWarning("場所を入力してください。"); return; }
+    state.location = input.value.trim(); await setupStep("purpose");
   }));
-  const check = el("div", { class:"quick-summary" }, state.inspectionId ? "飛行前点検（日常点検）　済" : "飛行前点検（日常点検）　未実施");
-  root.append(check);
-  root.append(button("飛行前点検（日常点検）　未実施／済", "quick-small-button", () => beginInspection()));
-  root.append(button("離陸", "primary quick-main-button", () => requestTakeoff()));
+  root.append(manual);
+  addBackButton(root, "aircraft");
+  setScreen(root);
+}
+function renderSetupPurpose() {
+  const root = el("div");
+  addGuide(root, "飛行の目的を選んでください。該当するものがなければ入力できます。");
+  root.append(el("div", { class:"quick-progress" }, "4 / 5　目的は？"));
+  const choices = el("div", { class:"quick-choice quick-choice-list" });
+  ["空撮","点検","訓練","測量"].forEach(value => choices.append(button(value, value === state.purpose ? "subtle selected" : "subtle", async () => {
+    state.purpose = value; await setupStep("inspection");
+  })));
+  root.append(choices);
+  const manual = el("div", { class:"quick-inline-entry" });
+  const input = el("input", { type:"text", maxlength:"1000", placeholder:"その他の目的を入力" });
+  input.value = state.purpose && !["空撮","点検","訓練","測量"].includes(state.purpose) ? state.purpose : "";
+  manual.append(input, button("その他・手動で入れる", "primary quick-secondary-button", async () => {
+    if (!input.value.trim()) { showWarning("目的を入力してください。"); return; }
+    state.purpose = input.value.trim(); await setupStep("inspection");
+  }));
+  root.append(manual);
+  addBackButton(root, "location");
+  setScreen(root);
+}
+function renderReady() {
+  const root = el("div");
+  addGuide(root, "内容を確認してください。問題がなければ、一番下の「離陸」を押します。");
+  root.append(el("div", { class:"quick-progress" }, "準備できました"));
+  const summary = el("div", { class:"quick-ready-summary" });
+  const rows = [
+    ["操縦者", selectedPilot()?.name || "未選択"],
+    ["機体", selectedAircraft()?.name || "未選択"],
+    ["場所", state.location || "未入力"],
+    ["目的", state.purpose || "未入力"],
+    ["点検", state.inspectionId ? "9項目 記録済み" : "点検が未記録です"]
+  ];
+  rows.forEach(([label,value]) => {
+    const row = el("div", { class:"quick-ready-row" });
+    row.append(el("span", {}, label), el("strong", {}, value));
+    summary.append(row);
+  });
+  root.append(summary);
+  root.append(button("離陸", "primary quick-main-button quick-takeoff-button", () => requestTakeoff()));
+  addBackButton(root, "inspection", "点検を見直す");
   setScreen(root);
 }
 function beginInspection() {
-  const missing = [];
-  if (!selectedAircraft()) missing.push("機体");
-  if (!selectedPilot()) missing.push("操縦者");
-  if (!String(state.location || "").trim()) missing.push("場所");
-  if (missing.length) {
-    showWarning("点検を始められません。" + missing.join("・") + "を入力してください。");
-    return;
-  }
-  if (!canUseSelectedAircraft()) {
-    showWarning("この機体では点検を開始できません。利用できる機体を選んでください。");
-    return;
-  }
-  state.phase = "preflight";
+  state.phase = "setup";
+  state.setupStep = "inspection";
   state.inspectionStep = 0;
   state.inspectionResults = {};
   state.inspectionDetails = {};
@@ -267,8 +415,16 @@ function renderInspection() {
   root.append(choices);
   const detail = el("div", { id:"inspectionDetail", class:"quick-detail", hidden:true });
   root.append(detail);
-  const previous = button("訂正／変更", "quick-link-button", () => { state.inspectionStep = Math.max(0, i-1); render(); });
-  root.append(previous);
+  root.append(button("前の項目へ", "quick-link-button", () => {
+    if (i === 0) setupStep("purpose");
+    else { state.inspectionStep = i - 1; render(); }
+  }));
+  root.append(button("点検しない（未記録）", "quick-link-button", async () => {
+    state.inspectionId = "";
+    state.inspectionAt = "";
+    state.inspectionSkipped = true;
+    await setupStep("ready");
+  }));
   setScreen(root);
 }
 function renderInspectionDetail() {
@@ -332,17 +488,13 @@ async function saveInspection() {
   await txDone(tx);
   state.inspectionId = inspection.id;
   state.inspectionAt = now;
-  state.phase = "idle";
+  state.phase = "setup";
+  state.setupStep = "ready";
+  state.inspectionSkipped = false;
   state.inspectionStep = 0;
   await saveState(state);
   setStatus("点検完了");
   render();
-  const root = $("quickScreen");
-  const done = el("div");
-  addGuide(done, "点検を記録しました。「離陸画面へ」を押して次に進んでください。");
-  done.append(el("div", { class:"quick-summary" }, "点検完了"));
-  done.append(button("離陸画面へ", "primary quick-secondary-button", () => render()));
-  root.replaceChildren(done, renderEdit());
 }
 async function requestTakeoff() {
   const missing = missingFlightRequirements();
@@ -350,15 +502,7 @@ async function requestTakeoff() {
     showWarning("離陸できません。" + missing.join("・") + "を入力／選択してください。");
     return;
   }
-  if (!state.inspectionId) {
-    const root = el("div");
-    addGuide(root, "飛行前点検を記録してから離陸できます。未記録のまま進む場合は、下の選択肢から進めてください。");
-    root.append(el("div", { class:"quick-summary" }, "点検が未記録です"));
-    root.append(button("点検する", "primary quick-secondary-button", () => beginInspection()));
-    root.append(button("未記録のまま離陸", "subtle quick-secondary-button", () => takeoff()));
-    setScreen(root);
-    return;
-  }
+  if (!state.inspectionId) state.inspectionSkipped = true;
   await takeoff();
 }
 async function takeoff() {
@@ -605,7 +749,8 @@ function render() {
   $("quickUndoWrap").hidden=!state.undo;
   if(state.undo) $("quickUndo").onclick=undo;
   renderIdentity();
-  if(state.phase==="preflight") renderInspection();
+  if(state.phase==="setup") renderSetup();
+  else if(state.phase==="preflight") renderInspection();
   else if(state.phase==="flying") renderFlying();
   else if(state.phase==="landed") renderLanded();
   else if(state.phase==="completion") renderCompletion();
@@ -614,8 +759,9 @@ function render() {
 async function initialize() {
   db=await openStep2Database();
   await getMasters();
-  state=await getSetting() || {phase:"idle",aircraftId:aircraft.find(a => paidLicense || a.id === firstAircraftId)?.id||"",pilotId:pilots[0]?.id||"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
+  state=await getSetting() || {phase:"idle",setupStep:"pilot",aircraftId:"",pilotId:"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
   if(!state.phase) state.phase="idle";
+  if(state.phase==="idle" && !state.currentFlightId) state.setupStep = state.setupStep || "pilot";
   if (!state.currentFlightId && !paidLicense && state.aircraftId !== firstAircraftId) {
     state.aircraftId = aircraft.some(a => a.id === firstAircraftId) ? firstAircraftId : "";
     await saveState(state);
