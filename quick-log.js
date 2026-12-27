@@ -3,15 +3,15 @@ import { calculateAircraftTotalFlightMinutes, computeSavedTotals, getMaximumAllo
 
 const $ = id => document.getElementById(id);
 const INSPECTION_ITEMS = [
-  { key: "item1", name: "機体全般" },
-  { key: "item2", name: "プロペラ" },
-  { key: "item3", name: "フレーム" },
-  { key: "item4", name: "通信系統" },
-  { key: "item5", name: "推進系統" },
-  { key: "item6", name: "電源系統" },
-  { key: "item7", name: "自動制御系統" },
-  { key: "item8", name: "操縦装置" },
-  { key: "item9", name: "バッテリー・燃料" }
+  { key: "item1", name: "機体全般", focus: "機器の取り付け状態（ネジ、コネクタ、ケーブル等）" },
+  { key: "item2", name: "プロペラ", focus: "外観、損傷、ゆがみ" },
+  { key: "item3", name: "フレーム", focus: "外観、損傷、ゆがみ" },
+  { key: "item4", name: "通信系統", focus: "機体と操縦装置の通信品質の健全性" },
+  { key: "item5", name: "推進系統", focus: "モーター又は発動機の健全性" },
+  { key: "item6", name: "電源系統", focus: "機体及び操縦装置の電源の健全性" },
+  { key: "item7", name: "自動制御系統", focus: "飛行制御装置の健全性" },
+  { key: "item8", name: "操縦装置", focus: "外観、スティックの健全性、スイッチの健全性" },
+  { key: "item9", name: "バッテリー、燃料", focus: "バッテリーの充電状況、残燃料表示機能の健全性" }
 ];
 const RESULTS = ["正常", "異常", "該当なし", "その他・手動で入れる"];
 let db;
@@ -86,6 +86,7 @@ function renderEdit() {
   const details = el("details", { class:"quick-edit" });
   details.append(el("summary", {}, "訂正／変更"));
   const grid = el("div", { class:"form-grid" });
+  details.open = true;
   const aircraftLabel = el("label", {}, "機体");
   const aircraftSelect = el("select");
   aircraftSelect.add(new Option("", ""));
@@ -195,7 +196,7 @@ async function saveInspection() {
     results[item.key] = { result:state.inspectionResults[item.key], remark:state.inspectionDetails[item.key] || "" };
   });
   const now = nowISO();
-  const tx = db.transaction(["inspections","flightRecords","aircraft"], "readwrite");
+  const tx = db.transaction(["inspections","flightRecords","aircraft","pilots"], "readwrite");
   const records = await requestResult(tx.objectStore("flightRecords").index("aircraftId").getAll(IDBKeyRange.only(a.id)));
   const aircraftRecord = await requestResult(tx.objectStore("aircraft").get(a.id));
   const pilotRecord = await requestResult(tx.objectStore("pilots").get(p.id));
@@ -224,14 +225,6 @@ async function saveInspection() {
 async function requestTakeoff() {
   if (actionBusy) return;
   if (!state.aircraftId || !state.pilotId || !state.location || !state.purpose) return;
-  if (!state.inspectionId || state.inspectionAt && tokyoDate(state.inspectionAt) !== tokyoDate()) {
-    const root = el("div");
-    root.append(el("div", { class:"quick-summary" }, "点検が未記録です"));
-    root.append(button("点検する", "primary quick-secondary-button", () => beginInspection()));
-    root.append(button("未記録のまま離陸", "subtle quick-secondary-button", () => takeoff()));
-    setScreen(root);
-    return;
-  }
   await takeoff();
 }
 async function takeoff() {
@@ -344,10 +337,14 @@ function renderAbnormal() {
   root.append(area);
   root.append(button("保存","primary quick-secondary-button",async()=>{
     if(!area.value.trim()) return;
-    const tx=db.transaction(["flightRecords"],"readwrite");
+    const tx=db.transaction(["flightRecords","editHistories"],"readwrite");
     const store=tx.objectStore("flightRecords"), current=await requestResult(store.get(state.currentFlightId));
     if(!current){tx.abort();return;}
-    store.put({...current,flightAbnormal:true,flightAbnormalDetails:area.value.trim(),updatedAt:nowISO()});
+    const now=nowISO();
+    const updated={...current,flightAbnormal:true,flightAbnormalDetails:area.value.trim(),updatedAt:now,revision:(current.revision||1)+1};
+    store.put(updated);
+    const historyTx = tx.objectStore("editHistories");
+    historyTx.add({id:uuid(),recordType:"flightRecord",recordId:current.id,previousRevision:current.revision||1,beforeData:current,editedAt:now,editReason:"異常があった"});
     await txDone(tx); render();
   }));
   setScreen(root);
@@ -399,17 +396,31 @@ async function finishSafety(hasIssue,content="",response="") {
 }
 async function undo() {
   if(!state.undo || actionBusy) return;
-  const action=state.undo, tx=db.transaction(["flightRecords","editHistories"],"readwrite"), store=tx.objectStore("flightRecords");
+  const action=state.undo, tx=db.transaction(["flightRecords","editHistories","aircraft"],"readwrite"), store=tx.objectStore("flightRecords");
   const current=await requestResult(store.get(action.recordId));
   if(!current || current.updatedAt!==action.updatedAt){tx.abort();return;}
   if(action.kind==="takeoff"){
-    const cancelled={...current,status:"取消し済み",cancelledAt:nowISO(),cancelReason:"誤操作として取消",updatedAt:nowISO()};
+    const now=nowISO();
+    const cancelled={...current,status:"完了",cancelledAt:now,cancelReason:"誤操作として取消",completedAt:now,updatedAt:now,revision:(current.revision||1)+1};
     store.put(cancelled);
-    tx.objectStore("editHistories").add({id:uuid(),recordType:"flight",recordId:current.id,previousRevision:current.revision||1,beforeData:current,afterData:cancelled,editedAt:nowISO(),editReason:"誤操作として取消"});
+    tx.objectStore("editHistories").add({id:uuid(),recordType:"flightRecord",recordId:current.id,previousRevision:current.revision||1,beforeData:current,editedAt:now,editReason:"誤操作として取消"});
     state.phase="idle";state.currentFlightId="";state.takeoffAt="";
   } else if(action.kind==="landing"){
-    store.put({...action.before,updatedAt:nowISO()});
-    state.phase="flying";state.takeoffAt=action.before.takeoffAt;
+    const restored={...action.before,updatedAt:nowISO(),revision:(current.revision||1)+1};
+    store.put(restored);
+    const aircraftRecord=await requestResult(tx.objectStore("aircraft").get(restored.aircraftId));
+    if(aircraftRecord){
+      const records=await requestResult(store.index("aircraftId").getAll(IDBKeyRange.only(restored.aircraftId)));
+      const totals=computeSavedTotals(aircraftRecord,records.map(r=>r.id===restored.id?restored:r));
+      for(const record of records){
+        if(totals.has(record.id)){
+          const total=totals.get(record.id);
+          if(record.id===restored.id) restored.totalFlightMinutesAtCompletion=total;
+          else if(record.totalFlightMinutesAtCompletion!==total) store.put({...record,totalFlightMinutesAtCompletion:total});
+        }
+      }
+    }
+    state.phase="flying";state.takeoffAt=restored.takeoffAt;
   }
   await txDone(tx);state.undo=null;await saveState(state);render();
 }
@@ -429,6 +440,21 @@ async function initialize() {
   await getMasters();
   state=await getSetting() || {phase:"idle",aircraftId:aircraft[0]?.id||"",pilotId:pilots[0]?.id||"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
   if(!state.phase) state.phase="idle";
+  if(state.currentFlightId){
+    const tx=db.transaction(["flightRecords"],"readonly");
+    const current=await requestResult(tx.objectStore("flightRecords").get(state.currentFlightId));
+    await txDone(tx);
+    if(!current){
+      state.phase="idle";state.currentFlightId="";state.takeoffAt="";state.undo=null;
+      await saveState(state);
+    } else if(current.status==="完了" && !current.cancelledAt){
+      state.phase="landed";state.takeoffAt=current.takeoffAt;state.landedAt=current.landingAt;
+      await saveState(state);
+    } else if(current.status==="飛行中"){
+      state.phase="flying";state.takeoffAt=current.takeoffAt;
+      await saveState(state);
+    }
+  }
   render();
 }
 initialize().catch(()=>setStatus(""));
