@@ -82,12 +82,15 @@ function selectedPilot() { return pilots.find(x => x.id === state.pilotId); }
 function hasInspectionForToday() {
   return Boolean(state.inspectionId && state.inspectionAt && tokyoDate(state.inspectionAt) === tokyoDate());
 }
+function inspectionSkippedToday() {
+  return Boolean(state.inspectionSkipped && state.inspectionSkippedDate === tokyoDate());
+}
 function firstMissingSetupStep() {
   if (!selectedPilot()) return "pilot";
   if (!selectedAircraft() || !canUseSelectedAircraft()) return "aircraft";
   if (!String(state.location || "").trim()) return "location";
   if (!String(state.purpose || "").trim()) return "purpose";
-  if (!hasInspectionForToday() && !state.inspectionSkipped) return "inspection";
+  if (!hasInspectionForToday() && !inspectionSkippedToday()) return "inspection";
   return "ready";
 }
 function nextSetupStepAfter(step) {
@@ -103,7 +106,7 @@ function nextSetupStepAfter(step) {
     if (candidate === "aircraft" && (!selectedAircraft() || !canUseSelectedAircraft())) return candidate;
     if (candidate === "location" && !String(state.location || "").trim()) return candidate;
     if (candidate === "purpose" && !String(state.purpose || "").trim()) return candidate;
-    if (candidate === "inspection" && !hasInspectionForToday() && !state.inspectionSkipped) return candidate;
+    if (candidate === "inspection" && !hasInspectionForToday() && !inspectionSkippedToday()) return candidate;
   }
   return "ready";
 }
@@ -130,6 +133,7 @@ async function beginNewFlightSetup() {
   state.landedAt = "";
   state.undo = null;
   state.inspectionSkipped = false;
+    state.inspectionSkippedDate = "";
   state.inspectionStarted = false;
   state.inspectionStep = 0;
   state.inspectionResults = {};
@@ -425,7 +429,7 @@ function renderSetupPurpose() {
 }
 function renderReady() {
   const root = el("div");
-  addGuide(root, "内容を確認してください。問題がなければ、一番下の「離陸」を押します。");
+  addGuide(root, PAGE_MODE === "prep" ? "入力内容を確認してください。次は「フライトへ」を押します。" : "内容を確認してください。問題がなければ、一番下の「離陸」を押します。");
   root.append(el("div", { class:"quick-progress" }, PAGE_MODE === "prep" ? "準備内容を保存しました" : "準備できました"));
   const summary = el("div", { class:"quick-ready-summary" });
   const rows = [
@@ -433,7 +437,7 @@ function renderReady() {
     ["機体", selectedAircraft()?.name || "未選択"],
     ["場所", state.location || "未入力"],
     ["目的", state.purpose || "未入力"],
-    ["点検", state.inspectionId ? "9項目 記録済み" : "点検が未記録です"]
+    ["点検", hasInspectionForToday() ? "9項目 記録済み" : "点検が未記録です"]
   ];
   rows.forEach(([label,value]) => {
     const row = el("div", { class:"quick-ready-row" });
@@ -477,6 +481,7 @@ function renderInspectionStart() {
     state.inspectionId = "";
     state.inspectionAt = "";
     state.inspectionSkipped = true;
+    state.inspectionSkippedDate = tokyoDate();
     state.inspectionStarted = false;
     await setupStep("ready");
   }));
@@ -511,6 +516,7 @@ function renderInspection() {
     state.inspectionId = "";
     state.inspectionAt = "";
     state.inspectionSkipped = true;
+    state.inspectionSkippedDate = tokyoDate();
     state.inspectionStarted = false;
     await setupStep("ready");
   }));
@@ -580,6 +586,7 @@ async function saveInspection() {
   state.phase = "setup";
   state.setupStep = "ready";
   state.inspectionSkipped = false;
+    state.inspectionSkippedDate = "";
   state.inspectionStarted = false;
   state.inspectionStep = 0;
   await saveState(state);
@@ -592,7 +599,13 @@ async function requestTakeoff() {
     showWarning("離陸できません。" + missing.join("・") + "を入力／選択してください。");
     return;
   }
-  if (!state.inspectionId) state.inspectionSkipped = true;
+  if (!hasInspectionForToday()) {
+    state.inspectionId = "";
+    state.inspectionAt = "";
+    state.inspectionSkipped = true;
+    state.inspectionSkippedDate = tokyoDate();
+  }
+    state.inspectionSkippedDate = tokyoDate();
   await takeoff();
 }
 async function takeoff() {
@@ -859,6 +872,14 @@ async function initialize() {
   await getMasters();
   state=await getSetting() || {phase:"idle",setupStep:"pilot",aircraftId:"",pilotId:"",location:"",purpose:"",inspectionId:"",inspectionAt:"",lastPreset:null,undo:null};
   if(!state.phase) state.phase="idle";
+  if (state.inspectionId && !hasInspectionForToday()) {
+    state.inspectionId = "";
+    state.inspectionAt = "";
+  }
+  if (state.inspectionSkippedDate !== tokyoDate()) {
+    state.inspectionSkipped = false;
+    state.inspectionSkippedDate = "";
+  }
   if (state.phase !== "flying" && state.phase !== "landed" && state.phase !== "completion") {
     state.phase = "setup";
     state.setupStep = PAGE_MODE === "prep" ? "pilot" : firstMissingSetupStep();
