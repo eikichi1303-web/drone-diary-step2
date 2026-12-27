@@ -79,6 +79,7 @@ async function getMasters() {
 function selectedAircraft() { return aircraft.find(x => x.id === state.aircraftId); }
 function selectedPilot() { return pilots.find(x => x.id === state.pilotId); }
 async function setupStep(step) {
+  setStatus("");
   state.phase = "setup";
   state.setupStep = step;
   await saveState(state);
@@ -283,7 +284,7 @@ function renderSetup() {
   if (step === "aircraft") return renderSetupAircraft();
   if (step === "location") return renderSetupLocation();
   if (step === "purpose") return renderSetupPurpose();
-  if (step === "inspection") return renderInspection();
+  if (step === "inspection") return state.inspectionStarted ? renderInspection() : renderInspectionStart();
   return renderReady();
 }
 function addBackButton(root, step, label = "戻る") {
@@ -298,10 +299,12 @@ function renderSetupPilot() {
     state.pilotId = p.id; await setupStep("aircraft");
   })));
   root.append(choices);
-  const manual = el("div", { class:"quick-inline-entry" });
-  const input = el("input", { type:"text", maxlength:"100", placeholder:"操縦者の名前" });
-  manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickPilot(input.value)));
-  root.append(manual);
+  if (!pilots.length) {
+    const manual = el("div", { class:"quick-inline-entry" });
+    const input = el("input", { type:"text", maxlength:"100", placeholder:"操縦者の名前" });
+    manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickPilot(input.value)));
+    root.append(manual);
+  }
   addBackButton(root, "pilot", "最初に戻る");
   setScreen(root);
 }
@@ -314,10 +317,12 @@ function renderSetupAircraft() {
     state.aircraftId = a.id; await setupStep("location");
   })));
   root.append(choices);
-  const manual = el("div", { class:"quick-inline-entry" });
-  const input = el("input", { type:"text", maxlength:"100", placeholder:"機体の名前" });
-  manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickAircraft(input.value)));
-  root.append(manual);
+  if (!aircraft.length) {
+    const manual = el("div", { class:"quick-inline-entry" });
+    const input = el("input", { type:"text", maxlength:"100", placeholder:"機体の名前" });
+    manual.append(input, button("この名前で登録して次へ", "primary quick-secondary-button", () => createQuickAircraft(input.value)));
+    root.append(manual);
+  }
   if (aircraft.length && !paidLicense && aircraft.length >= 1) {
     root.append(el("p", { class:"quick-muted-note" }, "2機目以降の登録には有料ライセンスが必要です。"));
   }
@@ -335,13 +340,14 @@ async function renderSetupLocation() {
     state.location = value; await setupStep("purpose");
   })));
   root.append(choices);
-  const manual = el("div", { class:"quick-inline-entry" });
+  const manual = el("div", { class:"quick-inline-entry", hidden:values.length > 0 });
   const input = el("input", { type:"text", maxlength:"1000", placeholder:"場所を入力" });
   input.value = state.location || "";
   manual.append(input, button("この場所で次へ", "primary quick-secondary-button", async () => {
     if (!input.value.trim()) { showWarning("場所を入力してください。"); return; }
     state.location = input.value.trim(); await setupStep("purpose");
   }));
+  if (values.length) root.append(button("その他・手動で入れる", "quick-link-button", () => { manual.hidden = false; input.focus(); }));
   root.append(manual);
   addBackButton(root, "aircraft");
   setScreen(root);
@@ -355,13 +361,14 @@ function renderSetupPurpose() {
     state.purpose = value; await setupStep("inspection");
   })));
   root.append(choices);
-  const manual = el("div", { class:"quick-inline-entry" });
+  const manual = el("div", { class:"quick-inline-entry", hidden:true });
   const input = el("input", { type:"text", maxlength:"1000", placeholder:"その他の目的を入力" });
   input.value = state.purpose && !["空撮","点検","訓練","測量"].includes(state.purpose) ? state.purpose : "";
-  manual.append(input, button("その他・手動で入れる", "primary quick-secondary-button", async () => {
+  manual.append(input, button("この目的で次へ", "primary quick-secondary-button", async () => {
     if (!input.value.trim()) { showWarning("目的を入力してください。"); return; }
     state.purpose = input.value.trim(); await setupStep("inspection");
   }));
+  root.append(button("その他・手動で入れる", "quick-link-button", () => { manual.hidden = false; input.focus(); }));
   root.append(manual);
   addBackButton(root, "location");
   setScreen(root);
@@ -391,10 +398,33 @@ function renderReady() {
 function beginInspection() {
   state.phase = "setup";
   state.setupStep = "inspection";
+  state.inspectionStarted = true;
   state.inspectionStep = 0;
   state.inspectionResults = {};
   state.inspectionDetails = {};
   saveState(state).then(render);
+}
+function renderInspectionStart() {
+  const root = el("div");
+  addGuide(root, "飛行前点検を行う場合は9項目を順に確認します。行わない場合は未記録として進めます。");
+  root.append(el("div", { class:"quick-progress" }, "5 / 5　点検は？"));
+  root.append(button("9項目の点検を始める", "primary quick-main-button", async () => {
+    state.inspectionStarted = true;
+    state.inspectionStep = 0;
+    state.inspectionResults = {};
+    state.inspectionDetails = {};
+    await saveState(state);
+    render();
+  }));
+  root.append(button("点検しない（未記録）", "quick-secondary-button", async () => {
+    state.inspectionId = "";
+    state.inspectionAt = "";
+    state.inspectionSkipped = true;
+    state.inspectionStarted = false;
+    await setupStep("ready");
+  }));
+  addBackButton(root, "purpose");
+  setScreen(root);
 }
 function renderInspection() {
   const root = el("div");
@@ -419,10 +449,11 @@ function renderInspection() {
     if (i === 0) setupStep("purpose");
     else { state.inspectionStep = i - 1; render(); }
   }));
-  root.append(button("点検しない（未記録）", "quick-link-button", async () => {
+  root.append(button("点検を中止して未記録で進む", "quick-link-button", async () => {
     state.inspectionId = "";
     state.inspectionAt = "";
     state.inspectionSkipped = true;
+    state.inspectionStarted = false;
     await setupStep("ready");
   }));
   setScreen(root);
@@ -491,6 +522,7 @@ async function saveInspection() {
   state.phase = "setup";
   state.setupStep = "ready";
   state.inspectionSkipped = false;
+  state.inspectionStarted = false;
   state.inspectionStep = 0;
   await saveState(state);
   setStatus("点検完了");
