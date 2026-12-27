@@ -191,3 +191,66 @@ body.quick-log-page { background: #fff; }
   .quick-ready-row { font-size: .96rem; gap: 8px; }
   .quick-ready-row span { flex-basis: 4em; }
 }
+
+/* 飛行記録の入口：見出し内のflex競合を避け、カード内で統一 */
+#flightEntryHeading.flight-entry-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 12px;
+  width: 100%;
+}
+#flightEntryHeading.flight-entry-heading h1 {
+  margin: 0;
+  min-width: 0;
+}
+#flightEntryHeading .flight-entry-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-items: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#flightEntryHeading .flight-entry-button,
+#flightEntryHeading .flight-entry-button:link,
+#flightEntryHeading .flight-entry-button:visited {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 56px;
+  min-height: 56px;
+  max-height: 56px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1.5px solid #172B49;
+  border-radius: 8px;
+  background: #172B49;
+  color: #fff;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 750;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: visible;
+  box-shadow: none;
+  flex: none;
+}
+#flightEntryHeading .flight-entry-button:focus-visible {
+  outline: 3px solid #8aa4c7;
+  outline-offset: 2px;
+}
+#flightEntryHeading #newFlightButton {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
